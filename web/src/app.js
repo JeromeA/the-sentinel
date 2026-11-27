@@ -11,6 +11,7 @@
             this.selectedLevel = this.knownLevels.numbers().at(-1);
             this.levelList = document.getElementById('known-level-list');
             this.renderKnownLevels();
+            window.addEventListener('resize', () => this.revealSelectedLevel());
             document.getElementById('reset-levels')?.addEventListener('click', () => {
                 this.knownLevels.reset(); this.renderKnownLevels();
             });
@@ -78,14 +79,17 @@
             const enabled = this.canChooseKnownLevel(), state = `${enabled}:${active}`;
             if (state === this.levelListState) return;
             this.levelListState = state;
-            let selected;
             for (const button of this.levelList.children) {
                 button.disabled = !enabled;
                 if (Number(button.dataset.level) === active) {
-                    button.setAttribute('aria-current','true'); selected = button;
+                    button.setAttribute('aria-current','true');
                 }
                 else button.removeAttribute('aria-current');
             }
+            this.revealSelectedLevel();
+        }
+        revealSelectedLevel() {
+            const selected = this.levelList?.querySelector('[aria-current="true"]');
             if (selected) {
                 const list = this.levelList.getBoundingClientRect(), item = selected.getBoundingClientRect();
                 if (item.top < list.top) this.levelList.scrollTop -= list.top - item.top;
@@ -242,7 +246,7 @@
                     }
                 }
                 this.lastTime = now;
-                if (this.introMusic && this.sound.cursor < 0 && this.sound.voices.every(voice => !voice)) this.introMusic = false;
+                if (this.introMusic && !this.sound.melodyPlaying && this.sound.voices.every(voice => !voice)) this.introMusic = false;
                 this.view.draw(this, now);
                 this.syncKnownLevels();
                 this.canvas.dataset.screen = this.screen;

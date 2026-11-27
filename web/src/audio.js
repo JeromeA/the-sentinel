@@ -49,7 +49,20 @@
         ENERGY_FEEDBACK: decodeEffect(EFFECTS[5],2),
         TRANSITION_NOISE: decodeEffect(EFFECTS[6],3)
     });
-    const MELODY_START = Object.freeze({INTRO: 0, TRANSFER: 25, LOSS: 50, VICTORY: 66});
+    function decodeMelody(start) {
+        const notes = [];
+        let durationTicks = 0;
+        for (let cursor = start; MELODY[cursor] !== 255; ++cursor) {
+            const value = MELODY[cursor];
+            if (value >= 200) durationTicks = (value - 200) * 4;
+            else notes.push({pitch: value, durationTicks});
+        }
+        return notes;
+    }
+    const MELODIES = Object.freeze({
+        INTRO: decodeMelody(0), TRANSFER: decodeMelody(25),
+        LOSS: decodeMelody(50), VICTORY: decodeMelody(66)
+    });
     function divisor(pitch, reduction = 0) {
         const octave = Math.floor(pitch / 48) - reduction;
         let value = DIVISORS[pitch % 48];
@@ -61,7 +74,7 @@
     class Sound {
         constructor() {
             this.context = null; this.nodes = []; this.voices = [null, null, null, null];
-            this.cursor = -1; this.countdown = 0; this.duration = 0; this.muted = false;
+            this.melodyNotes = null; this.nextNote = 0; this.noteCountdown = 0; this.muted = false;
             this.warning = false; this.warningCountdown = 0;
             this.paused = false;
             this.random = new S.World.Random(0x1234, 1, 0x5678);
@@ -89,13 +102,14 @@
             if (this.context) this.context.suspend().catch(() => {});
         }
         silence() {
-            this.voices.fill(null); this.cursor = -1; this.warning = false; this.warningCountdown = 0; this.updateOutput();
+            this.voices.fill(null); this.melodyNotes = null; this.warning = false; this.warningCountdown = 0; this.updateOutput();
         }
         setWarning(active) {
             if (active === this.warning) return;
             this.warning = active; this.voices[1] = null;
         }
-        melody(start) { this.cursor = start; this.countdown = 0; this.duration = 0; }
+        get melodyPlaying() { return this.melodyNotes !== null; }
+        melody(notes) { this.melodyNotes = notes; this.nextNote = 0; this.noteCountdown = 0; }
         effect(definition, pitch) {
             if (this.muted || !definition) return;
             const {channel, durationTicks, ...template} = definition;
@@ -112,18 +126,16 @@
             // Original dispatcher 008Bh: warning mode 4 triggers effect 4 at
             // 36h-tick intervals. Energy-drain feedback is separate (effect 5).
             if (this.warningCountdown) --this.warningCountdown;
-            if (this.warning && this.cursor < 0 && !this.warningCountdown) {
+            if (this.warning && !this.melodyPlaying && !this.warningCountdown) {
                 this.effect(EFFECT.WARNING_PULSE); this.warningCountdown = 0x36;
             }
-            if (this.countdown) --this.countdown;
-            if (this.cursor >= 0 && !this.countdown) {
-                let guard = 0;
-                while (++guard < 20) {
-                    const note = MELODY[this.cursor++];
-                    if (note === undefined || note === 255) { this.cursor = -1; break; }
-                    if (note >= 200) { this.duration = (note - 200) * 4; continue; }
-                    this.effect(EFFECT.MELODY_NOTE, note); this.countdown = this.duration; break;
-                }
+            if (this.noteCountdown) --this.noteCountdown;
+            if (this.melodyPlaying && !this.noteCountdown) {
+                const note = this.melodyNotes[this.nextNote];
+                if (note) {
+                    ++this.nextNote;
+                    this.effect(EFFECT.MELODY_NOTE,note.pitch); this.noteCountdown = note.durationTicks;
+                } else this.melodyNotes = null;
             }
             for (let slot = this.voices.length - 1; slot >= 0; --slot) {
                 const voice = this.voices[slot];
@@ -185,6 +197,6 @@
     }
     S.Sound = Sound;
     S.SoundEffect = EFFECT;
-    S.SoundMelody = MELODY_START;
+    S.SoundMelody = MELODIES;
     S.SoundData = {DIVISORS, MELODY, EFFECTS, divisor};
 }(window.Sentinel));

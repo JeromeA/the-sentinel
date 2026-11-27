@@ -3,6 +3,19 @@
     'use strict';
     const {MODEL: M, MODEL_INFO, Landscape} = S.World;
     const TAU = Math.PI * 2;
+    const HEADING_UNITS_PER_TURN = 256;
+    // Delays/cooldowns count gated enemy-clock updates, not simulation ticks:
+    // tick adds 161 modulo 256 and decrements counters only without a carry.
+    // Counters stop at 1 (ready). View cones are full widths in heading units;
+    // sight/steering compare half of that angle. Tree range is strict per-axis
+    // distance in terrain squares, rather than a circular radius.
+    const ENEMY_BEHAVIOR = Object.freeze({
+        sentry: {acquisitionDelay: 120, drainCooldown: 30, rotationCooldown: 200,
+            fullViewConeHeadingUnits: 20},
+        meanie: {summonDelay: 50, turnCooldown: 10, turnStepHeadingUnits: 8,
+            fullViewConeHeadingUnits: 20, fullSummonViewConeHeadingUnits: 40,
+            treeAxisLimitSquares: 10}
+    });
     const VISIBILITY = Object.freeze({NONE: 0, PARTIAL: 64, FULL: 128});
     const angleDifference = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
     const TICK_HZ = 1193182 / 21845;
@@ -48,11 +61,12 @@
             }
             return true;
         }
-        sight(observer, target, width = 20) {
+        sight(observer, target, fullConeHeadingUnits = ENEMY_BEHAVIOR.sentry.fullViewConeHeadingUnits) {
             if (!observer || !target || observer.id === target.id) return VISIBILITY.NONE;
             const dx = target.x - observer.x, dy = target.y - observer.y;
             const bearing = Math.atan2(dx, dy);
-            if (Math.abs(angleDifference(bearing, observer.heading / 256 * TAU)) > width / 512 * TAU) return VISIBILITY.NONE;
+            const halfConeRadians = fullConeHeadingUnits / (2 * HEADING_UNITS_PER_TURN) * TAU;
+            if (Math.abs(angleDifference(bearing, observer.heading / HEADING_UNITS_PER_TURN * TAU)) > halfConeRadians) return VISIBILITY.NONE;
             const from = {x: observer.x + 0.5, y: observer.y + 0.5, z: observer.z};
             const upper = {x: target.x + 0.5, y: target.y + 0.5, z: target.z};
             const lower = {...upper, z: target.z - 224 / 256};
@@ -112,8 +126,7 @@
                         : 'THE SENTINEL IS GONE - REACH ITS PEDESTAL');
                 }
                 const energy = MODEL_INFO[head.model].energy;
-                if (!world.detach(head)) return this.fail('REMOVE THE TOP OBJECT FIRST');
-                for (const owner of world.objects) if (owner && owner.meanie === head.id) owner.meanie = -1;
+                if (!this.removeAbsorbedObject(head)) return this.fail('REMOVE THE TOP OBJECT FIRST');
                 this.changeEnergy(energy); this.changed('absorb', head);
                 if (head.model === M.SENTINEL) this.emit('message', {message: 'CREATE A ROBOT ON THE PEDESTAL. TRANSFER, THEN HYPERSPACE.'});
                 return true;
@@ -143,8 +156,7 @@
             if (previous.x === world.sentinelSquare.x && previous.y === world.sentinelSquare.y && !world.objects[0]) {
                 this.status = 'won';
                 this.nextNumber = (this.number + this.energy) % 10000;
-                this.nextCode = S.World.secret(this.nextNumber);
-                this.emit('win', {number: this.nextNumber, code: this.nextCode});
+                this.emit('win', {number: this.nextNumber});
             }
             return true;
         }
@@ -154,26 +166,33 @@
             this.lossReason = reason;
             this.emit('loss', {message: reason,model: this.lossModel});
         }
+        removeAbsorbedObject(object) {
+            const world = this.landscape;
+            if (!world.detach(object)) return false;
+            for (const owner of world.objects) if (owner && owner.meanie === object.id) owner.meanie = -1;
+            return true;
+        }
         absorbUnit(owner, victim) {
             if (victim.id === this.playerId) {
                 if (!this.energy) this.lose('YOUR ROBOT HAS BEEN ABSORBED',owner);
                 else { this.changeEnergy(-1); this.emit('drain'); }
             } else if (victim.model === M.TREE || victim.model === M.MEANIE) {
-                this.landscape.detach(victim); this.changed('enemyAbsorb', victim);
+                this.removeAbsorbedObject(victim); this.changed('enemyAbsorb', victim);
             } else {
                 victim.model = victim.model === M.ROBOT ? M.BOULDER : M.TREE;
                 this.changed('enemyAbsorb', victim);
             }
-            ++owner.replant; owner.scanDelay = 30;
+            ++owner.replant; owner.scanDelay = ENEMY_BEHAVIOR.sentry.drainCooldown;
         }
         makeMeanie(owner, target) {
             const world = this.landscape;
-            const trees = world.objects.filter(o => o && o.model === M.TREE && Math.abs(o.x - target.x) < 10 && Math.abs(o.y - target.y) < 10);
+            const range = ENEMY_BEHAVIOR.meanie.treeAxisLimitSquares;
+            const trees = world.objects.filter(o => o && o.model === M.TREE && Math.abs(o.x - target.x) < range && Math.abs(o.y - target.y) < range);
             for (const tree of trees.sort((a, b) => b.id - a.id)) {
-                if (this.sight(target, tree, 40) === VISIBILITY.NONE) continue;
+                if (this.sight(target, tree, ENEMY_BEHAVIOR.meanie.fullSummonViewConeHeadingUnits) === VISIBILITY.NONE) continue;
                 tree.model = M.MEANIE; tree.meanieTarget = target.id;
                 owner.meanie = tree.id; owner.target = target.id;
-                owner.scanDelay = 50; owner.absorbDelay = 1; owner.sight = VISIBILITY.PARTIAL;
+                owner.scanDelay = ENEMY_BEHAVIOR.meanie.summonDelay; owner.absorbDelay = 1; owner.sight = VISIBILITY.PARTIAL;
                 this.changed('meanie', tree); return true;
             }
             return false;
@@ -204,6 +223,53 @@
             }
             return {object: null, visibility: VISIBILITY.NONE, drainImmediately: false};
         }
+        updateMeanie(owner, meanie) {
+            const target = this.landscape.objects[meanie.meanieTarget];
+            const difference = target ? angleDifference(Math.atan2(target.x - meanie.x, target.y - meanie.y), meanie.heading / HEADING_UNITS_PER_TURN * TAU) : 0;
+            const halfConeRadians = ENEMY_BEHAVIOR.meanie.fullViewConeHeadingUnits / (2 * HEADING_UNITS_PER_TURN) * TAU;
+            if (target && Math.abs(difference) > halfConeRadians) {
+                meanie.heading = (meanie.heading + Math.sign(difference) * ENEMY_BEHAVIOR.meanie.turnStepHeadingUnits) & 255;
+                owner.scanDelay = ENEMY_BEHAVIOR.meanie.turnCooldown; this.emit('meanieTurn');
+            } else if (!target || target.id !== this.playerId || this.sight(meanie, target, ENEMY_BEHAVIOR.meanie.fullViewConeHeadingUnits) === VISIBILITY.NONE) {
+                meanie.model = M.TREE; owner.meanie = -1; owner.absorbDelay = 0;
+                this.changed('meanieEnd', meanie);
+            } else {
+                this.emit('forcedHyperspace'); this.hyperspace(meanie);
+            }
+        }
+        updateSentry(owner) {
+            const world = this.landscape;
+            let victim = owner.absorbDelay ? world.objects[owner.target] : null;
+            let visibility = victim ? this.sight(owner, victim) : VISIBILITY.NONE, drainImmediately = false;
+            if (visibility === VISIBILITY.NONE) {
+                owner.absorbDelay = 0;
+                const target = this.chooseSentryTarget(owner);
+                victim = target.object; visibility = target.visibility; drainImmediately = target.drainImmediately;
+            }
+            if (victim && visibility !== VISIBILITY.NONE) {
+                owner.target = victim.id; owner.sight = visibility;
+                if (drainImmediately) { this.absorbUnit(owner,victim); owner.absorbDelay = 0; }
+                else if (!owner.absorbDelay) owner.absorbDelay = ENEMY_BEHAVIOR.sentry.acquisitionDelay;
+                else if (owner.absorbDelay === 1) {
+                    if (visibility === VISIBILITY.FULL) {
+                        this.absorbUnit(owner, victim);
+                        // A retained player target remains acquired after its
+                        // first drain; the drain cooldown paces later units.
+                        owner.absorbDelay = victim.id === this.playerId ? 1 : 0;
+                    } else {
+                        if (!this.makeMeanie(owner, victim)) owner.absorbDelay = 0;
+                    }
+                }
+                if (victim.id === this.playerId) this.warning = Math.max(this.warning, visibility === VISIBILITY.FULL ? 1 : 0.5);
+            } else {
+                owner.target = -1; owner.sight = VISIBILITY.NONE;
+                if (owner.turnDelay <= 1) {
+                    owner.heading = (owner.heading + owner.turnStep) & 255;
+                    owner.turnDelay = ENEMY_BEHAVIOR.sentry.rotationCooldown;
+                    this.emit('sentryTurn');
+                }
+            }
+        }
         tick() {
             if (this.status !== 'playing') return;
             ++this.ticks;
@@ -226,53 +292,9 @@
                     }
                 }
                 const meanie = world.objects[owner.meanie];
-                if (meanie) {
-                    if (owner.scanDelay > 1) continue;
-                    const target = world.objects[meanie.meanieTarget];
-                    const difference = target ? angleDifference(Math.atan2(target.x - meanie.x, target.y - meanie.y), meanie.heading / 256 * TAU) : 0;
-                    if (target && Math.abs(difference) > 20 / 512 * TAU) {
-                        meanie.heading = (meanie.heading + Math.sign(difference) * 8) & 255;
-                        owner.scanDelay = 10; this.emit('meanieTurn');
-                    } else if (!target || target.id !== this.playerId || this.sight(meanie, target, 20) === VISIBILITY.NONE) {
-                        meanie.model = M.TREE; owner.meanie = -1; owner.absorbDelay = 0;
-                        this.changed('meanieEnd', meanie);
-                    } else {
-                        this.emit('forcedHyperspace'); this.hyperspace(meanie);
-                        if (this.status !== 'playing') break;
-                    }
-                    continue;
-                }
                 if (owner.scanDelay > 1) continue;
-                let victim = owner.absorbDelay ? world.objects[owner.target] : null;
-                let visibility = victim ? this.sight(owner, victim) : VISIBILITY.NONE, drainImmediately = false;
-                if (visibility === VISIBILITY.NONE) {
-                    owner.absorbDelay = 0;
-                    const target = this.chooseSentryTarget(owner);
-                    victim = target.object; visibility = target.visibility; drainImmediately = target.drainImmediately;
-                }
-                if (victim && visibility !== VISIBILITY.NONE) {
-                    owner.target = victim.id; owner.sight = visibility;
-                    if (drainImmediately) { this.absorbUnit(owner,victim); owner.absorbDelay = 0; }
-                    else if (!owner.absorbDelay) owner.absorbDelay = 120;
-                    else if (owner.absorbDelay === 1) {
-                        if (visibility === VISIBILITY.FULL) {
-                            this.absorbUnit(owner, victim);
-                            // A retained player target remains acquired after its
-                            // first drain; the 30-count scan cooldown paces later units.
-                            owner.absorbDelay = victim.id === this.playerId ? 1 : 0;
-                        } else {
-                            if (!this.makeMeanie(owner, victim)) owner.absorbDelay = 0;
-                        }
-                    }
-                    if (victim.id === this.playerId) this.warning = Math.max(this.warning, visibility === VISIBILITY.FULL ? 1 : 0.5);
-                } else {
-                    owner.target = -1; owner.sight = VISIBILITY.NONE;
-                    if (owner.turnDelay <= 1) {
-                        owner.heading = (owner.heading + owner.turnStep) & 255;
-                        owner.turnDelay = 200;
-                        this.emit('sentryTurn');
-                    }
-                }
+                if (meanie) this.updateMeanie(owner,meanie);
+                else this.updateSentry(owner);
                 if (this.status !== 'playing') break;
             }
             if (this.status === 'playing') {

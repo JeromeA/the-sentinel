@@ -3,26 +3,51 @@
     'use strict';
     const T = window.THREE;
     const TAU = Math.PI * 2;
+    const ENERGY_ICONS = Object.freeze({
+        GOLDEN_ROBOT: {energy: 15, tiles: [6]},
+        ROBOT: {energy: 3, tiles: [1]},
+        BOULDER: {energy: 2, tiles: [4,5]},
+        TREE: {energy: 1, tiles: [2,3]}
+    });
+    const SHAPE = S.World.TERRAIN_SHAPE;
+    const ALTERNATE_FLAT_COLOR = {contour: 1, fill: 1};
+    const TERRAIN_COLORS = Object.freeze({
+        [SHAPE.FLAT]: [{contour: 3, fill: 3}, {contour: 3, fill: 3}],
+        [SHAPE.AB_ABOVE_CD]: [{contour: 1, fill: 0}, {contour: 1, fill: 0}],
+        [SHAPE.A_BELOW_OTHERS]: [{contour: 1, fill: 0}, {contour: 1, fill: 2}],
+        [SHAPE.D_BELOW_OTHERS]: [{contour: 1, fill: 2}, {contour: 1, fill: 0}],
+        [SHAPE.EQUAL_DIAGONAL]: [{contour: 1, fill: 2}, {contour: 1, fill: 0}],
+        [SHAPE.AC_ABOVE_BD]: [{contour: 1, fill: 2}, {contour: 1, fill: 2}],
+        [SHAPE.C_ABOVE_OTHERS]: [{contour: 1, fill: 0}, {contour: 1, fill: 2}],
+        [SHAPE.B_BELOW_OTHERS]: [{contour: 1, fill: 2}, {contour: 1, fill: 0}],
+        [SHAPE.RESERVED_8]: [{contour: 1, fill: 1}, {contour: 1, fill: 1}],
+        [SHAPE.CD_ABOVE_AB]: [{contour: 1, fill: 0}, {contour: 1, fill: 0}],
+        [SHAPE.D_ABOVE_OTHERS]: [{contour: 1, fill: 2}, {contour: 1, fill: 0}],
+        [SHAPE.A_ABOVE_OTHERS]: [{contour: 1, fill: 0}, {contour: 1, fill: 2}],
+        [SHAPE.UNEQUAL_DIAGONALS]: [{contour: 1, fill: 0}, {contour: 1, fill: 0}],
+        [SHAPE.BD_ABOVE_AC]: [{contour: 1, fill: 2}, {contour: 1, fill: 2}],
+        [SHAPE.B_ABOVE_OTHERS]: [{contour: 1, fill: 2}, {contour: 1, fill: 2}],
+        [SHAPE.C_BELOW_OTHERS]: [{contour: 1, fill: 0}, {contour: 1, fill: 2}]
+    });
     const SENTRY_TURN_MS = 256;
     // c/palette.c: VGA DAC entries are six-bit channels, not EGA color numbers.
-    // Phase 0 has landscape variants; phase 1 is the fixed title/code palette.
-    const VGA_SCENES = [
-        [[0,0,0],[39,39,63],[63,63,63],[0,63,0],[0,31,0],[23,55,23],[63,0,0],[0,15,39],
+    // Landscape colors vary with sentry count; the title uses a fixed palette.
+    const SCENE_DAC = {
+        landscape: [[0,0,0],[39,39,63],[63,63,63],[0,63,0],[0,31,0],[23,55,23],[63,0,0],[0,15,39],
             [0,63,0],[63,63,0],[39,0,39],[23,47,47],[39,39,63],[31,15,0],[63,63,63],[0,0,23]],
-        [[0,0,0],[0,39,23],[23,63,63],[31,31,55],[39,15,15],[15,15,39],[55,31,31],[0,0,31],
-            [15,15,39],[39,39,15],[0,0,23],[0,0,15],[15,15,55],[0,0,15],[47,47,47],[55,55,23]],
-        Array.from({length:16},()=>[0,0,63])
-    ];
-    const VARIANTS = [
+        title: [[0,0,0],[0,39,23],[23,63,63],[31,31,55],[39,15,15],[15,15,39],[55,31,31],[0,0,31],
+            [15,15,39],[39,39,15],[0,0,23],[0,0,15],[15,15,55],[0,0,15],[47,47,47],[55,55,23]]
+    };
+    const LANDSCAPE_DAC_VARIANTS = [
         [[0,39,39],[63,63,63],[0,63,0]], [[39,0,39],[39,63,63],[63,63,39]],
         [[0,39,39],[63,47,47],[39,63,63]], [[55,23,0],[63,63,63],[63,63,39]],
         [[23,23,63],[39,63,63],[63,63,63]], [[63,0,0],[63,63,39],[63,47,47]],
         [[39,0,39],[63,39,63],[63,63,63]], [[23,23,63],[63,0,0],[63,63,0]]
     ];
     const dacColor = channels => channels.reduce((rgb,c)=>(rgb<<8)|((c<<2)|(c>>>4)),0);
-    function scenePalette(phase, variant = 0) {
-        const palette = VGA_SCENES[phase].map(dacColor);
-        if (phase === 0) [palette[1],palette[2],palette[3]] = VARIANTS[variant & 7].map(dacColor);
+    function scenePalette(name, variant = 0) {
+        const palette = SCENE_DAC[name].map(dacColor);
+        if (name === 'landscape') [palette[1],palette[2],palette[3]] = LANDSCAPE_DAC_VARIANTS[variant & 7].map(dacColor);
         return palette;
     }
 
@@ -63,7 +88,7 @@
 
     function iconImage(assets) {
         const image = assets.icons, data = new Uint8Array(image.data);
-        const palette = scenePalette(0);
+        const palette = scenePalette('landscape');
         // The PNG stores editable EGA swatches; its indices select VGA HUD colors.
         for (let i = 0; i < data.length; i += 4) {
             const swatch = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
@@ -171,7 +196,8 @@
             this.ray = new T.Raycaster(); this.ray.far = 100;
             this.materials = new Map(); this.geometries = new Map(); this.objectMeshes = new Map();
             this.resourceMaps = new Map(); this.yaw = 0; this.pitch = -0.12;
-            this.palettePhase = 1; this.paletteVariant = 0;
+            this.titleArtworks = new Map();
+            this.paletteName = 'title'; this.paletteVariant = 0;
             this.pixelScatterState = 0x75843239;
             this.buildTitleFigure();
             this.game = null; this.mode = 'welcome';
@@ -192,23 +218,23 @@
             }
         }
         palette() {
-            return scenePalette(this.palettePhase, this.paletteVariant);
+            return scenePalette(this.paletteName, this.paletteVariant);
         }
         selectPalette(mode) {
-            const phase = ['playing','preview','overview','lost'].includes(mode) ? 0 : 1;
-            const variant = phase === 0 && this.game ? Math.max(0,this.game.landscape.sentryCount-1) & 7 : 0;
-            if (phase === this.palettePhase && variant === this.paletteVariant) return;
-            this.palettePhase = phase; this.paletteVariant = variant;
+            const name = ['playing','preview','overview','lost'].includes(mode) ? 'landscape' : 'title';
+            const variant = name === 'landscape' && this.game ? Math.max(0,this.game.landscape.sentryCount-1) & 7 : 0;
+            if (name === this.paletteName && variant === this.paletteVariant) return;
+            this.paletteName = name; this.paletteVariant = variant;
             const palette = this.palette();
             for (const material of this.materials.values()) {
                 const [a,b] = material.userData.palettePair;
                 material.uniforms.first.value.setHex(palette[a]);
                 material.uniforms.second.value.setHex(palette[b]);
-                material.uniforms.distanceShading.value = phase === 0 ? 1 : 0;
+                material.uniforms.distanceShading.value = name === 'landscape' ? 1 : 0;
             }
         }
         backdrop(name, rows = 200) {
-            const key = `${name}:${rows}:${this.palettePhase}:${this.paletteVariant}`;
+            const key = `${name}:${rows}:${this.paletteName}:${this.paletteVariant}`;
             if (!this.resourceMaps.has(key)) {
                 const source = this.assets.resources[name], palette = this.palette();
                 const rgba = new Uint8Array(320 * rows * 4);
@@ -221,7 +247,7 @@
             return this.resourceMaps.get(key);
         }
         skyGradient() {
-            const key = `sky-gradient:${this.palettePhase}:${this.paletteVariant}`;
+            const key = `sky-gradient:${this.paletteName}:${this.paletteVariant}`;
             if (!this.resourceMaps.has(key)) {
                 const palette = this.palette(), top = palette[0], horizon = palette[7];
                 const data = new Uint8Array(200 * 4);
@@ -240,9 +266,9 @@
             }
             return this.resourceMaps.get(key);
         }
-        titleBackdrop() {
-            const key = `title-gradient:${this.palettePhase}:${this.paletteVariant}`;
-            if (!this.resourceMaps.has(key)) {
+        titleLettering() {
+            const key = `${this.paletteName}:${this.paletteVariant}`;
+            if (!this.titleArtworks.has(key)) {
                 const source = this.assets.resources.Tfinal, sky = this.assets.resources.Skybox;
                 const foreground = new Uint8Array(source.length);
                 // Both original resources share the same dithered sky. Their
@@ -271,6 +297,14 @@
                         foregroundImage.data.set(image.data.subarray(at,at + 4),pixel * 4);
                 }
                 art.putImageData(foregroundImage,0,0);
+                this.titleArtworks.set(key,artwork);
+            }
+            return this.titleArtworks.get(key);
+        }
+        titleBackdrop() {
+            const key = `title-gradient:${this.paletteName}:${this.paletteVariant}`;
+            if (!this.resourceMaps.has(key)) {
+                const artwork = this.titleLettering();
                 const canvas = document.createElement('canvas');
                 canvas.width = this.canvas.width; canvas.height = this.canvas.height;
                 const context = canvas.getContext('2d'), palette = this.palette();
@@ -298,7 +332,7 @@
                 // Original style 3: three 50-pixel scatter passes on black.
                 // c/pixel_scatter.c advances the original separate 32-bit state
                 // by multiplying by five, then uses its high word as VGA offset.
-                const white = scenePalette(0)[14];
+                const white = scenePalette('landscape')[14];
                 for (let star = 0; star < 150; ++star) {
                     this.pixelScatterState = Math.imul(this.pixelScatterState, 5) >>> 0;
                     const offset = this.pixelScatterState >>> 16;
@@ -316,7 +350,7 @@
                 const palette = this.palette();
                 this.materials.set(key, new T.ShaderMaterial({
                     uniforms: {first: {value: new T.Color(palette[a & 15])}, second: {value: new T.Color(palette[b & 15])},
-                        distanceShading: {value: this.palettePhase === 0 ? 1 : 0}},
+                        distanceShading: {value: this.paletteName === 'landscape' ? 1 : 0}},
                     vertexShader: `${terrain ? 'attribute vec3 contour; varying vec3 boundary;' : ''}
                         varying float range; void main(){ ${terrain ? 'boundary=contour;' : ''}
                         vec4 p=modelViewMatrix*vec4(position,1.0); range=length(p.xyz); gl_Position=projectionMatrix*p; }`,
@@ -368,7 +402,7 @@
             this.titleCamera.projectionMatrix.elements[9] = (156.5 - 100) / 100;
             this.titleCamera.projectionMatrixInverse.copy(this.titleCamera.projectionMatrix).invert();
             this.titleFigure.position.z = -distance;
-            const palette = scenePalette(1), colors = new Map();
+            const palette = scenePalette('title'), colors = new Map();
             const paint = index => {
                 if (!colors.has(index)) colors.set(index,new T.MeshBasicMaterial({
                     color: palette[index], side: T.DoubleSide, toneMapped: false}));
@@ -445,8 +479,6 @@
             if (this.terrain) { this.group.remove(this.terrain); this.terrain.geometry.dispose(); }
             this.actors.clear(); this.objectMeshes.clear(); this.game = game;
             const world = game.landscape, positions = [], contours = [], faceCells = [], buckets = new Map();
-            const pairs = [0x33,0x10,0x10,0x12,0x12,0x12,0x10,0x12,0x11,0x10,0x12,0x10,0x10,0x12,0x12,0x10,
-                0x11,0x11,0x12,0x10,0x10,0x11,0x12,0x10,0x11,0x11,0x10,0x12,0x11,0x10,0x12,0x12];
             const geometry = new T.BufferGeometry(), materials = [];
             for (let y = 0; y < 31; ++y) for (let x = 0; x < 31; ++x) {
                 const points = [[x,world.height(x,y),-y], [x+1,world.height(x+1,y),-y],
@@ -454,15 +486,11 @@
                 const shape = world.shape(x, y), topology = S.World.TERRAIN_TOPOLOGY[shape];
                 const triangles = topology.triangles;
                 for (let t = 0; t < 2; ++t) {
-                    // Single quads share one polygon color across both WebGL triangles.
-                    // Only split cells use the second color bank at +16.
-                    const bank = topology.singleQuad ? 0 : t * 16;
-                    let pair = pairs[shape !== S.World.TERRAIN_SHAPE.FLAT ? shape + bank : ((x ^ y) & 1 ? 8 : 0)];
-                    // Shape 12's second bank contains the flat-floor selector;
-                    // both of this irregular cell's triangles are sloping.
-                    if (shape === S.World.TERRAIN_SHAPE.UNEQUAL_DIAGONALS) pair = pairs[shape];
-                    if (!buckets.has(pair)) buckets.set(pair, {positions: [], contours: [], cells: []});
-                    const bucket = buckets.get(pair);
+                    const style = shape === SHAPE.FLAT && ((x ^ y) & 1)
+                        ? ALTERNATE_FLAT_COLOR : TERRAIN_COLORS[shape][t];
+                    const key = `${style.contour}:${style.fill}`;
+                    if (!buckets.has(key)) buckets.set(key, {style, positions: [], contours: [], cells: []});
+                    const bucket = buckets.get(key);
                     const hiddenEdge = topology.interiorEdges[t];
                     for (let vertex = 0; vertex < 3; ++vertex) {
                         bucket.positions.push(...points[triangles[t][vertex]]);
@@ -472,11 +500,10 @@
                     bucket.cells.push({x, y});
                 }
             }
-            for (const [pair, bucket] of buckets) {
+            for (const bucket of buckets.values()) {
                 geometry.addGroup(positions.length / 3, bucket.positions.length / 3, materials.length);
-                // VGA's high nibble colors the contour; its low nibble fills
-                // the polygon. The shader measures contour width in screen pixels.
-                materials.push(this.material(pair >>> 4, pair & 15, true));
+                // The shader measures contour width in screen pixels.
+                materials.push(this.material(bucket.style.contour, bucket.style.fill, true));
                 positions.push(...bucket.positions); contours.push(...bucket.contours); faceCells.push(...bucket.cells);
             }
             geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
@@ -601,9 +628,10 @@
             } else if (['playing','overview'].includes(mode)) {
                 h.quad(0,0,640,32,0x000000);
                 let energy = this.game.energy, x = 8;
-                while (energy >= 15) { h.tile(6,x,8); x += 24; energy -= 15; }
-                while (energy >= 3) { h.tile(1,x,8); x += 24; energy -= 3; }
-                if (energy) { h.tile(energy*2,x,8); h.tile(energy*2+1,x+16,8); }
+                for (const icon of Object.values(ENERGY_ICONS)) while (energy >= icon.energy) {
+                    icon.tiles.forEach((tile,part)=>h.tile(tile,x+part*16,8));
+                    x += 24; energy -= icon.energy;
+                }
                 h.text(String(this.game.energy),294,10,0xffff55,12,'right');
                 h.text('SEEN',418,12,0xaaaaaa,9); h.quad(464,8,166,16,0x444444); h.quad(466,10,162,12,0x111111);
                 h.quad(466,10,162,12,0xffffff,this.warningTexture(this.game.warning,this.game.ticks));
