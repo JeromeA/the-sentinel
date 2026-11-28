@@ -3,13 +3,26 @@
     'use strict';
     const T = window.THREE;
     const TAU = Math.PI * 2;
+    // Composition anchors use original artwork pixels; distances/elevations
+    // use model units, and all pose/turn angles are radians.
+    const TITLE_COMPOSITION = Object.freeze({
+        artworkWidthPixels: 320, artworkHeightPixels: 200,
+        anchorPixels: {x: 288, y: 156.5}, modelDistance: 5.73, pixelsPerModelUnit: 91.8,
+        sentinelPose: {elevation: 0.875, yawRadians: 2.806},
+        pedestalPose: {elevation: -0.125, yawRadians: -0.35}
+    });
+    const TITLE_TURN = Object.freeze({
+        holdMs: 200, turnMs: 400, settleMs: 300,
+        angleRadians: 40 / 256 * TAU, // 56.25 degrees: two gameplay turns, reversed.
+        overshootScale: 0.5, damping: 2, endTaperPower: 2 // Dimensionless settling controls.
+    });
     const ENERGY_ICONS = Object.freeze({
         GOLDEN_ROBOT: {energy: 15, tiles: [6]},
         ROBOT: {energy: 3, tiles: [1]},
         BOULDER: {energy: 2, tiles: [4,5]},
         TREE: {energy: 1, tiles: [2,3]}
     });
-    const SHAPE = S.World.TERRAIN_SHAPE;
+    const {MODEL, TERRAIN_SHAPE: SHAPE, PLAYABLE_CELLS_PER_SIDE} = S.World;
     const ALTERNATE_FLAT_COLOR = {contour: 1, fill: 1};
     const TERRAIN_COLORS = Object.freeze({
         [SHAPE.FLAT]: [{contour: 3, fill: 3}, {contour: 3, fill: 3}],
@@ -74,16 +87,20 @@
         }
     }
 
-    function texture(image, font = false) {
-        const data = new Uint8Array(image.data);
-        if (font) for (let i = 0; i < data.length; i += 4) {
-            data[i + 3] = data[i] > 127 ? 255 : 0;
-            data[i] = data[i + 1] = data[i + 2] = 255;
-        }
-        const map = new T.DataTexture(data, image.width, image.height, T.RGBAFormat);
+    function texture(image) {
+        const map = new T.DataTexture(image.data, image.width, image.height, T.RGBAFormat);
         map.magFilter = map.minFilter = T.NearestFilter;
         map.colorSpace = T.SRGBColorSpace; map.needsUpdate = true;
         return map;
+    }
+
+    function fontImage(image) {
+        const data = new Uint8Array(image.data);
+        for (let i = 0; i < data.length; i += 4) {
+            data[i + 3] = data[i] > 127 ? 255 : 0;
+            data[i] = data[i + 1] = data[i + 2] = 255;
+        }
+        return {data, width: image.width, height: image.height};
     }
 
     function iconImage(assets) {
@@ -110,7 +127,7 @@
     class Overlay {
         constructor(assets) {
             this.scene = new T.Scene(); this.camera = new T.OrthographicCamera(0, 640, 0, 400, -10, 10);
-            this.font = texture(assets.font, true); this.icons = texture(iconImage(assets));
+            this.font = texture(fontImage(assets.font)); this.icons = texture(iconImage(assets));
             this.pool = []; this.cursor = 0;
         }
         begin() { this.cursor = 0; }
@@ -395,26 +412,28 @@
             this.titleFigure = new T.Group(); this.scene.add(this.titleFigure);
             // Off-axis framing keeps the original eye-level pedestal horizon
             // and right-hand composition without distorting the model's pose.
-            const distance = 5.73, pixelsPerUnit = 91.8;
+            const composition = TITLE_COMPOSITION;
+            const halfWidth = composition.artworkWidthPixels / 2, halfHeight = composition.artworkHeightPixels / 2;
             this.titleCamera = new T.PerspectiveCamera(
-                2 * Math.atan(100 / (pixelsPerUnit * distance)) * 180 / Math.PI,1.6,0.015,150);
-            this.titleCamera.projectionMatrix.elements[8] = (160 - 288) / 160;
-            this.titleCamera.projectionMatrix.elements[9] = (156.5 - 100) / 100;
+                2 * Math.atan(halfHeight / (composition.pixelsPerModelUnit * composition.modelDistance)) * 180 / Math.PI,
+                composition.artworkWidthPixels / composition.artworkHeightPixels,0.015,150);
+            this.titleCamera.projectionMatrix.elements[8] = (halfWidth - composition.anchorPixels.x) / halfWidth;
+            this.titleCamera.projectionMatrix.elements[9] = (composition.anchorPixels.y - halfHeight) / halfHeight;
             this.titleCamera.projectionMatrixInverse.copy(this.titleCamera.projectionMatrix).invert();
-            this.titleFigure.position.z = -distance;
+            this.titleFigure.position.z = -composition.modelDistance;
             const palette = scenePalette('title'), colors = new Map();
             const paint = index => {
                 if (!colors.has(index)) colors.set(index,new T.MeshBasicMaterial({
                     color: palette[index], side: T.DoubleSide, toneMapped: false}));
                 return colors.get(index);
             };
-            const figure = (id, height, yaw) => {
+            const figure = (id, pose) => {
                 const model = this.assets.models[id], positions = [], geometry = new T.BufferGeometry(), materials = [];
                 model.faces.forEach((face,index) => {
                     let color = model.materials[index].palette_pair[1];
                     // The illustration lights the yellow face and pink right
                     // shoulder, leaving the opposite shoulder in deep red.
-                    if (id === 5) {
+                    if (id === MODEL.SENTINEL) {
                         if (color === 9) color = 15;
                         if (index === 15) color = 4;
                     } else {
@@ -429,13 +448,13 @@
                 });
                 geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
                 const mesh = new T.Mesh(geometry,materials);
-                mesh.position.y = height; mesh.rotation.y = yaw;
+                mesh.position.y = pose.elevation; mesh.rotation.y = pose.yawRadians;
                 this.titleFigure.add(mesh);
                 return mesh;
             };
-            this.titleSentinel = figure(5,0.875,2.806);
+            this.titleSentinel = figure(MODEL.SENTINEL,composition.sentinelPose);
             this.titleFinalYaw = this.titleSentinel.rotation.y;
-            figure(6,-0.125,-0.35);
+            figure(MODEL.PEDESTAL,composition.pedestalPose);
         }
         startTitleTurn(now = performance.now()) {
             this.titleTurnStarted = now;
@@ -443,17 +462,18 @@
         }
         updateTitleTurn(now) {
             if (this.titleTurnStarted === undefined) return;
-            const elapsed = Math.max(0,now - this.titleTurnStarted - 200);
-            const angle = 40 / 256 * TAU; // Two gameplay turns, approaching from the opposite side.
+            const turn = TITLE_TURN;
+            const elapsed = Math.max(0,now - this.titleTurnStarted - turn.holdMs);
+            const angle = turn.angleRadians;
             let offset = 0;
-            if (elapsed < 400) {
-                offset = -angle * (1 - elapsed / 400);
-            } else if (elapsed < 700) {
-                const settling = (elapsed - 400) / 300;
+            if (elapsed < turn.turnMs) {
+                offset = -angle * (1 - elapsed / turn.turnMs);
+            } else if (elapsed < turn.turnMs + turn.settleMs) {
+                const settling = (elapsed - turn.turnMs) / turn.settleMs;
                 // Brake sharply into a small damped overshoot, then reverse
                 // the correction to rest at exactly the original pose.
-                offset = 0.5 * angle * 300 / (400 * TAU) * Math.exp(-2 * settling) *
-                    Math.sin(TAU * settling) * (1 - settling) ** 2;
+                offset = turn.overshootScale * angle * turn.settleMs / (turn.turnMs * TAU) * Math.exp(-turn.damping * settling) *
+                    Math.sin(TAU * settling) * (1 - settling) ** turn.endTaperPower;
             }
             this.titleSentinel.rotation.y = this.titleFinalYaw + offset;
         }
@@ -480,7 +500,7 @@
             this.actors.clear(); this.objectMeshes.clear(); this.game = game;
             const world = game.landscape, positions = [], contours = [], faceCells = [], buckets = new Map();
             const geometry = new T.BufferGeometry(), materials = [];
-            for (let y = 0; y < 31; ++y) for (let x = 0; x < 31; ++x) {
+            for (let y = 0; y < PLAYABLE_CELLS_PER_SIDE; ++y) for (let x = 0; x < PLAYABLE_CELLS_PER_SIDE; ++x) {
                 const points = [[x,world.height(x,y),-y], [x+1,world.height(x+1,y),-y],
                     [x,world.height(x,y+1),-y-1], [x+1,world.height(x+1,y+1),-y-1]];
                 const shape = world.shape(x, y), topology = S.World.TERRAIN_TOPOLOGY[shape];
@@ -608,6 +628,53 @@
             }
             return null;
         }
+        drawWelcomeOverlay() {
+            const h = this.overlay;
+            h.text('THE SENTINEL REMASTER',320,352,this.palette()[2],14,'center');
+            h.text('CLICK OR PRESS ENTER TO BEGIN',320,379,0xffffff,10,'center');
+        }
+        drawPreviewOverlay() {
+            const h = this.overlay;
+            h.panel(0,0,640,39); h.text('LANDSCAPE '+String(this.game.number).padStart(4,'0'),16,13,0xffffff,12);
+            h.text(this.game.landscape.sentryCount === 1 ? 'ONE SENTINEL' : 'SENTINEL + '+(this.game.landscape.sentryCount-1)+' SENTRIES',624,13,0x55ffff,10,'right');
+            h.panel(36,326,568,55); h.text('CLICK TO ENTER YOUR ROBOT',320,337,0xffff55,13,'center');
+            h.text('MOUSE LOOK - LEFT ABSORB - RIGHT TRANSFER - T/B/R CREATE',320,361,0xffffff,8,'center');
+        }
+        drawGameplayHud(app, mode) {
+            const h = this.overlay;
+            h.quad(0,0,640,32,0x000000);
+            let energy = this.game.energy, x = 8;
+            for (const icon of Object.values(ENERGY_ICONS)) while (energy >= icon.energy) {
+                icon.tiles.forEach((tile,part)=>h.tile(tile,x+part*16,8));
+                x += 24; energy -= icon.energy;
+            }
+            h.text(String(this.game.energy),294,10,0xffff55,12,'right');
+            h.text('SEEN',418,12,0xaaaaaa,9); h.quad(464,8,166,16,0x444444); h.quad(466,10,162,12,0x111111);
+            h.quad(466,10,162,12,0xffffff,this.warningTexture(this.game.warning,this.game.ticks));
+            h.quad(0,375,640,25,0x000000); h.text('T TREE  B BOULDER  R ROBOT  H HYPERSPACE',12,382,0xaaaaaa,9);
+            h.text('TAB MAP / ESC PAUSE',628,382,0x55aaaa,8,'right');
+            if (mode === 'playing') {
+                app.target = this.pick();
+                const target = app.target, object = target && this.game.landscape.head(target.x,target.y);
+                const valid = this.game.canUseContact(target);
+                const color = valid ? 0x55ffff : 0xffffff;
+                h.crosshair(320,200,color);
+                if (target) {
+                    const name = object ? S.World.MODEL_INFO[object.model].label : this.game.landscape.flat(target.x,target.y) ? 'EMPTY SQUARE' : 'SLOPE';
+                    h.text(name,320,345,valid?0x55ffff:0xaaaaaa,10,'center');
+                }
+            }
+            if (mode === 'overview') { h.panel(160,335,320,30); h.text('TAB TO RETURN',320,344,0xffff55,11,'center'); }
+        }
+        drawLossOverlay(app, now) {
+            const h = this.overlay;
+            const elapsed = Math.max(0,now - (app.lossStarted ?? now));
+            const progress = Math.max(0,Math.min(1,(elapsed - 1000) / 2000));
+            const fade = progress * progress * (3 - 2 * progress);
+            if (fade > 0) h.quad(0,0,640,400,0x000000,null,null,fade);
+            h.text(this.game.lossReason || 'YOUR ROBOT HAS BEEN ABSORBED',320,330,0xdddddd,12,'center');
+            h.text('CLICK OR ENTER TO RETRY - ESC FOR TITLE',320,375,0xffffff,10,'center');
+        }
         draw(app, now) {
             const mode = app.screen;
             const running = mode === 'playing' && !app.paused && !document.hidden;
@@ -617,46 +684,10 @@
             if (this.titleFigure.visible) this.updateTitleTurn(now);
             this.renderer.clear(); this.renderer.render(this.scene, this.titleFigure.visible ? this.titleCamera : this.camera);
             const h = this.overlay; h.begin();
-            if (mode === 'welcome') {
-                h.text('THE SENTINEL REMASTER',320,352,this.palette()[2],14,'center');
-                h.text('CLICK OR PRESS ENTER TO BEGIN',320,379,0xffffff,10,'center');
-            } else if (mode === 'preview') {
-                h.panel(0,0,640,39); h.text('LANDSCAPE '+String(this.game.number).padStart(4,'0'),16,13,0xffffff,12);
-                h.text(this.game.landscape.sentryCount === 1 ? 'ONE SENTINEL' : 'SENTINEL + '+(this.game.landscape.sentryCount-1)+' SENTRIES',624,13,0x55ffff,10,'right');
-                h.panel(36,326,568,55); h.text('CLICK TO ENTER YOUR ROBOT',320,337,0xffff55,13,'center');
-                h.text('MOUSE LOOK - LEFT ABSORB - RIGHT TRANSFER - T/B/R CREATE',320,361,0xffffff,8,'center');
-            } else if (['playing','overview'].includes(mode)) {
-                h.quad(0,0,640,32,0x000000);
-                let energy = this.game.energy, x = 8;
-                for (const icon of Object.values(ENERGY_ICONS)) while (energy >= icon.energy) {
-                    icon.tiles.forEach((tile,part)=>h.tile(tile,x+part*16,8));
-                    x += 24; energy -= icon.energy;
-                }
-                h.text(String(this.game.energy),294,10,0xffff55,12,'right');
-                h.text('SEEN',418,12,0xaaaaaa,9); h.quad(464,8,166,16,0x444444); h.quad(466,10,162,12,0x111111);
-                h.quad(466,10,162,12,0xffffff,this.warningTexture(this.game.warning,this.game.ticks));
-                h.quad(0,375,640,25,0x000000); h.text('T TREE  B BOULDER  R ROBOT  H HYPERSPACE',12,382,0xaaaaaa,9);
-                h.text('TAB MAP / ESC PAUSE',628,382,0x55aaaa,8,'right');
-                if (mode === 'playing') {
-                    app.target = this.pick();
-                    const target = app.target, object = target && this.game.landscape.head(target.x,target.y);
-                    const valid = this.game.canUseContact(target);
-                    const color = valid ? 0x55ffff : 0xffffff;
-                    h.crosshair(320,200,color);
-                    if (target) {
-                        const name = object ? S.World.MODEL_INFO[object.model].label : this.game.landscape.flat(target.x,target.y) ? 'EMPTY SQUARE' : 'SLOPE';
-                        h.text(name,320,345,valid?0x55ffff:0xaaaaaa,10,'center');
-                    }
-                }
-                if (mode === 'overview') { h.panel(160,335,320,30); h.text('TAB TO RETURN',320,344,0xffff55,11,'center'); }
-            } else if (mode === 'lost') {
-                const elapsed = Math.max(0,now - (app.lossStarted ?? now));
-                const progress = Math.max(0,Math.min(1,(elapsed - 1000) / 2000));
-                const fade = progress * progress * (3 - 2 * progress);
-                if (fade > 0) h.quad(0,0,640,400,0x000000,null,null,fade);
-                h.text(this.game.lossReason || 'YOUR ROBOT HAS BEEN ABSORBED',320,330,0xdddddd,12,'center');
-                h.text('CLICK OR ENTER TO RETRY - ESC FOR TITLE',320,375,0xffffff,10,'center');
-            }
+            if (mode === 'welcome') this.drawWelcomeOverlay();
+            else if (mode === 'preview') this.drawPreviewOverlay();
+            else if (['playing','overview'].includes(mode)) this.drawGameplayHud(app,mode);
+            else if (mode === 'lost') this.drawLossOverlay(app,now);
             if (app.message && now < app.messageUntil) {
                 h.quad(15,45,610,30,0x000000,null,null,0.8); h.text(app.message,320,54,0xffff55,Math.min(11,590/app.message.length),'center');
             }

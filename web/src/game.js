@@ -1,11 +1,11 @@
 /* Game state and actions have no dependency on DOM, audio or Three.js. */
 (function (S) {
     'use strict';
-    const {MODEL: M, MODEL_INFO, Landscape} = S.World;
+    const {MODEL: M, MODEL_INFO, objectBaseElevation, supportTopElevation, Landscape} = S.World;
     const TAU = Math.PI * 2;
     const HEADING_UNITS_PER_TURN = 256;
-    // Delays/cooldowns count gated enemy-clock updates, not simulation ticks:
-    // tick adds 161 modulo 256 and decrements counters only without a carry.
+    const ENEMY_CLOCK_UPDATES_PER_TICK = 95 / 256;
+    // Delays/cooldowns count enemy-clock updates, not simulation ticks.
     // Counters stop at 1 (ready). View cones are full widths in heading units;
     // sight/steering compare half of that angle. Tree range is strict per-axis
     // distance in terrain squares, rather than a circular radius.
@@ -29,7 +29,7 @@
             this.status = 'preview';
             this.warning = 0;
             this.ticks = 0;
-            this.countdownPhase = 0;
+            this.enemyClockPhase = 255 / 256; // The first tick updates countdowns.
             this.events = [];
             this.revision = 0;
         }
@@ -56,7 +56,7 @@
                     /* Objects are centered in their square; do not fill the whole
                      * square with an invisible wall around a slender tree. */
                     if (Math.abs(x - object.x - 0.5) > 0.28 || Math.abs(y - object.y - 0.5) > 0.28) continue;
-                    if (object.z + MODEL_INFO[object.model].sightTop > z && object.z - 0.875 < z) return false;
+                    if (object.z + MODEL_INFO[object.model].sightTop > z && objectBaseElevation(object) < z) return false;
                 }
             }
             return true;
@@ -69,7 +69,7 @@
             if (Math.abs(angleDifference(bearing, observer.heading / HEADING_UNITS_PER_TURN * TAU)) > halfConeRadians) return VISIBILITY.NONE;
             const from = {x: observer.x + 0.5, y: observer.y + 0.5, z: observer.z};
             const upper = {x: target.x + 0.5, y: target.y + 0.5, z: target.z};
-            const lower = {...upper, z: target.z - 224 / 256};
+            const lower = {...upper, z: objectBaseElevation(target)};
             const ignore = [observer.id, target.id];
             if (target.support >= 0) ignore.push(target.support);
             const top = this.clearLine(from, upper, ignore);
@@ -96,9 +96,9 @@
             if (kind === 'ground') return downward && Math.abs(point.z - world.height(x,y)) < 0.00001;
             const object = support.object;
             if (kind === 'boulder') return Math.hypot(point.x - x - 0.5,point.y - y - 0.5) <= 7 / 16 + 0.015 &&
-                point.z >= object.z - 0.875 - 0.015 && point.z <= object.z - 0.375 + 0.015;
+                point.z >= objectBaseElevation(object) - 0.015 && point.z <= supportTopElevation(object) + 0.015;
             // Original pedestal contact is its top 1/16-height band, not its sides.
-            const top = object.z + 0.125;
+            const top = supportTopElevation(object);
             return downward && Math.max(Math.abs(point.x - x - 0.5),Math.abs(point.y - y - 0.5)) < 100 / 256 &&
                 point.z >= top - 1 / 16 && point.z <= top + 0.00001;
         }
@@ -110,29 +110,37 @@
             const head = world.head(contact.x, contact.y);
             if (head && head.id === this.playerId) return this.fail('THIS IS YOUR ROBOT');
             if (!this.canUseContact(contact)) return this.fail('AIM AT THE SQUARE OR ITS TOP SUPPORT');
-            if (action === 'transfer') {
-                if (!head || head.model !== M.ROBOT) return this.fail('AIM AT ANOTHER ROBOT');
-                this.playerId = head.id;
-                this.changed('transfer', head);
-                if (!world.objects[0] && head.x === world.sentinelSquare.x && head.y === world.sentinelSquare.y)
-                    this.emit('message', {message: 'PRESS H TO HYPERSPACE TO THE NEXT LANDSCAPE'});
-                return true;
-            }
-            if (action === 'absorb') {
-                if (!head || head.model === M.PEDESTAL) return this.fail('NOTHING HERE CAN BE ABSORBED');
-                if (!world.objects[0]) {
-                    const onPedestal = this.player.x === world.sentinelSquare.x && this.player.y === world.sentinelSquare.y;
-                    return this.fail(onPedestal ? 'PRESS H TO HYPERSPACE TO THE NEXT LANDSCAPE'
-                        : 'THE SENTINEL IS GONE - REACH ITS PEDESTAL');
-                }
-                const energy = MODEL_INFO[head.model].energy;
-                if (!this.removeAbsorbedObject(head)) return this.fail('REMOVE THE TOP OBJECT FIRST');
-                this.changeEnergy(energy); this.changed('absorb', head);
-                if (head.model === M.SENTINEL) this.emit('message', {message: 'CREATE A ROBOT ON THE PEDESTAL. TRANSFER, THEN HYPERSPACE.'});
-                return true;
-            }
+            if (action === 'transfer') return this.transferToRobot(head);
+            if (action === 'absorb') return this.absorbObject(head);
             const model = {tree: M.TREE, boulder: M.BOULDER, robot: M.ROBOT}[action];
             if (model === undefined) return this.fail('UNKNOWN ACTION');
+            return this.createObject(model, contact, head);
+        }
+        transferToRobot(robot) {
+            const world = this.landscape;
+            if (!robot || robot.model !== M.ROBOT) return this.fail('AIM AT ANOTHER ROBOT');
+            this.playerId = robot.id;
+            this.changed('transfer', robot);
+            if (!world.objects[0] && robot.x === world.sentinelSquare.x && robot.y === world.sentinelSquare.y)
+                this.emit('message', {message: 'PRESS H TO HYPERSPACE TO THE NEXT LANDSCAPE'});
+            return true;
+        }
+        absorbObject(object) {
+            const world = this.landscape;
+            if (!object || object.model === M.PEDESTAL) return this.fail('NOTHING HERE CAN BE ABSORBED');
+            if (!world.objects[0]) {
+                const onPedestal = this.player.x === world.sentinelSquare.x && this.player.y === world.sentinelSquare.y;
+                return this.fail(onPedestal ? 'PRESS H TO HYPERSPACE TO THE NEXT LANDSCAPE'
+                    : 'THE SENTINEL IS GONE - REACH ITS PEDESTAL');
+            }
+            const energy = MODEL_INFO[object.model].energy;
+            if (!this.removeAbsorbedObject(object)) return this.fail('REMOVE THE TOP OBJECT FIRST');
+            this.changeEnergy(energy); this.changed('absorb', object);
+            if (object.model === M.SENTINEL) this.emit('message', {message: 'CREATE A ROBOT ON THE PEDESTAL. TRANSFER, THEN HYPERSPACE.'});
+            return true;
+        }
+        createObject(model, contact, head) {
+            const world = this.landscape;
             if (head && ![M.BOULDER, M.PEDESTAL].includes(head.model)) return this.fail('THAT SQUARE IS OCCUPIED');
             if (this.energy < MODEL_INFO[model].energy) return this.fail('NOT ENOUGH ENERGY');
             const object = world.allocate(model);
@@ -273,10 +281,10 @@
         tick() {
             if (this.status !== 'playing') return;
             ++this.ticks;
-            const old = this.countdownPhase;
-            this.countdownPhase = (old + 161) & 255;
+            this.enemyClockPhase += ENEMY_CLOCK_UPDATES_PER_TICK;
             const world = this.landscape;
-            if (old + 161 <= 255) {
+            if (this.enemyClockPhase >= 1) {
+                this.enemyClockPhase -= 1;
                 for (const o of world.objects) if (o && [M.SENTRY, M.SENTINEL].includes(o.model)) {
                     for (const counter of ['scanDelay', 'turnDelay', 'absorbDelay']) if (o[counter] >= 2) --o[counter];
                 }

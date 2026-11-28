@@ -1,17 +1,30 @@
 window.Sentinel = window.Sentinel || {};
 (function (S) {
     'use strict';
+    // Per-axis dimensions: neighboring height samples bound playable cells.
+    const HEIGHT_SAMPLES_PER_SIDE = 32;
+    const PLAYABLE_CELLS_PER_SIDE = HEIGHT_SAMPLES_PER_SIDE - 1;
+    const LAST_HEIGHT_SAMPLE_INDEX = HEIGHT_SAMPLES_PER_SIDE - 1;
+    const HEIGHT_SAMPLE_WRAP_MASK = HEIGHT_SAMPLES_PER_SIDE - 1;
     const MODEL = Object.freeze({ROBOT: 0, SENTRY: 1, TREE: 2, BOULDER: 3,
         MEANIE: 4, SENTINEL: 5, PEDESTAL: 6});
+    // Models share an origin 7/8 above their base; only these two support stacks.
+    const OBJECT_ORIGIN_ABOVE_BASE = 7 / 8;
+    const BOULDER_HEIGHT = 1 / 2, PEDESTAL_HEIGHT = 1;
+    // Upper sight bounds remain gameplay approximations for the other models.
     const MODEL_INFO = Object.freeze({
         [MODEL.ROBOT]: {energy: 3, sightTop: 0.12, label: 'ROBOT'},
         [MODEL.SENTRY]: {energy: 3, sightTop: 0.25, label: 'SENTRY'},
         [MODEL.TREE]: {energy: 1, sightTop: 0.05, label: 'TREE'},
-        [MODEL.BOULDER]: {energy: 2, sightTop: -0.375, label: 'BOULDER'},
+        [MODEL.BOULDER]: {energy: 2, sightTop: BOULDER_HEIGHT - OBJECT_ORIGIN_ABOVE_BASE,
+            supportHeight: BOULDER_HEIGHT, label: 'BOULDER'},
         [MODEL.MEANIE]: {energy: 1, sightTop: 0.1, label: 'MEANIE'},
         [MODEL.SENTINEL]: {energy: 4, sightTop: 0.25, label: 'SENTINEL'},
-        [MODEL.PEDESTAL]: {energy: 0, sightTop: 0.125, label: 'PEDESTAL'}
+        [MODEL.PEDESTAL]: {energy: 0, sightTop: PEDESTAL_HEIGHT - OBJECT_ORIGIN_ABOVE_BASE,
+            supportHeight: PEDESTAL_HEIGHT, label: 'PEDESTAL'}
     });
+    const objectBaseElevation = object => object.z - OBJECT_ORIGIN_ABOVE_BASE;
+    const supportTopElevation = object => objectBaseElevation(object) + MODEL_INFO[object.model].supportHeight;
     // Cell corners are A=(x,y), B=(x+1,y), C=(x,y+1), D=(x+1,y+1).
     const TERRAIN_SHAPE = Object.freeze({
         FLAT: 0, AB_ABOVE_CD: 1, A_BELOW_OTHERS: 2, D_BELOW_OTHERS: 3,
@@ -43,18 +56,23 @@ window.Sentinel = window.Sentinel || {};
     const byte = n => n & 255;
     const packBCD = n => parseInt(String(n).padStart(4, '0'), 16);
 
+    const RANDOM_STATE_BITS = 40;
+    const RANDOM_STATE_RANGE = 2 ** RANDOM_STATE_BITS;
+    const RANDOM_FEEDBACK_TAPS = [19, 32];
+    const RANDOM_INITIAL_STATE = 0x10000;
+
     class Random {
-        constructor(low = 0, middle = 1, high = 0) { this.low = low; this.middle = middle; this.high = high; }
+        constructor(state = RANDOM_INITIAL_STATE) { this.state = state; }
         next() {
-            let {low, middle, high} = this;
+            // Arithmetic keeps all 40 bits; JavaScript bitwise shifts truncate to 32.
+            let state = this.state;
             for (let bit = 0; bit < 8; ++bit) {
-                const feedback = ((middle >>> 3) ^ (high >>> 8)) & 1;
-                high = ((high << 1) | (middle >>> 7)) & 65535;
-                middle = ((middle << 1) | (low >>> 15)) & 255;
-                low = ((low << 1) | feedback) & 65535;
+                const feedback = (Math.floor(state / 2 ** RANDOM_FEEDBACK_TAPS[0]) % 2) ^
+                    (Math.floor(state / 2 ** RANDOM_FEEDBACK_TAPS[1]) % 2);
+                state = (state * 2 + feedback) % RANDOM_STATE_RANGE;
             }
-            Object.assign(this, {low, middle, high});
-            return high >>> 8;
+            this.state = state;
+            return Math.floor(state / 2 ** (RANDOM_STATE_BITS - 8));
         }
         pair() {
             let value;
@@ -66,7 +84,7 @@ window.Sentinel = window.Sentinel || {};
             return high | low;
         }
         sum() { const n = this.next(); return (n & 7) + ((n >>> 3) & 15); }
-        coordinate() { let n; do { n = this.next() & 31; } while (n === 31); return n; }
+        coordinate() { let n; do { n = this.next() & HEIGHT_SAMPLE_WRAP_MASK; } while (n === LAST_HEIGHT_SAMPLE_INDEX); return n; }
         sentries(highPair) {
             const base = (highPair >>> 4) + 2;
             let count;
@@ -78,7 +96,7 @@ window.Sentinel = window.Sentinel || {};
             } while (count >= 8);
             return count + 1;
         }
-        clone() { return new Random(this.low, this.middle, this.high); }
+        clone() { return new Random(this.state); }
     }
 
     function classify(a, b, c, d) {
@@ -93,13 +111,13 @@ window.Sentinel = window.Sentinel || {};
     }
 
     function averageFourHeights(line) {
-        for (let i = 0; i < 32; ++i) line[i] = (line[i] + line[i + 1] + line[i + 2] + line[i + 3]) >>> 2;
+        for (let i = 0; i < HEIGHT_SAMPLES_PER_SIDE; ++i) line[i] = (line[i] + line[i + 1] + line[i + 2] + line[i + 3]) >>> 2;
     }
 
     function clampHeightExtrema(line) {
         // Reverse traversal intentionally feeds each changed sample into the
         // next comparison, preserving the original terrain-generation order.
-        for (let i = 31; i >= 0; --i) {
+        for (let i = LAST_HEIGHT_SAMPLE_INDEX; i >= 0; --i) {
             const before = line[i], height = line[i + 1], after = line[i + 2];
             if (height < before && height < after) line[i + 1] = Math.min(before,after);
             else if (height > before && height > after) line[i + 1] = Math.max(before,after);
@@ -110,58 +128,64 @@ window.Sentinel = window.Sentinel || {};
         constructor(number) {
             if (!Number.isInteger(number) || number < 0 || number > 9999) throw new Error('Landscape must be 0000–9999');
             this.number = number;
-            this.random = new Random(packBCD(number));
-            this.heights = new Uint8Array(1024);
-            this.shapes = new Uint8Array(31 * 31);
+            this.random = new Random(RANDOM_INITIAL_STATE + packBCD(number));
+            this.heights = new Uint8Array(HEIGHT_SAMPLES_PER_SIDE * HEIGHT_SAMPLES_PER_SIDE);
+            this.shapes = new Uint8Array(PLAYABLE_CELLS_PER_SIDE * PLAYABLE_CELLS_PER_SIDE);
             this.objects = Array(64).fill(null);
-            this.heads = new Int16Array(31 * 31).fill(-1);
+            this.heads = new Int16Array(PLAYABLE_CELLS_PER_SIDE * PLAYABLE_CELLS_PER_SIDE).fill(-1);
             this.sentryCount = 1;
             this.generate();
             this.placePrincipals();
             this.populate();
-            /* Completion population consumes 38 pairs; the next four are the
-             * eight digits compared by ordinary generation at reference 4..1. */
-            const codeRandom = this.random.clone();
-            for (let i = 0; i < 38; ++i) codeRandom.pair();
-            this.code = Array.from({length: 4}, () => codeRandom.pair().toString(16).padStart(2, '0')).join('');
+            // Reference codes start from this seed, independently of gameplay.
+            this.codeSeed = this.random.state;
+            // Preserve the original generation's final advances for gameplay.
             for (let i = 0; i < 43; ++i) this.random.pair();
         }
-        height(x, y) { return this.heights[(y & 31) * 32 + (x & 31)]; }
-        shape(x, y) { return this.shapes[y * 31 + x]; }
-        inside(x, y) { return x >= 0 && y >= 0 && x < 31 && y < 31; }
-        head(x, y) { return this.inside(x, y) ? this.objects[this.heads[y * 31 + x]] || null : null; }
+        get code() {
+            /* Completion population consumes 38 pairs; the next four are the
+             * eight digits compared by ordinary generation at reference 4..1. */
+            const codeRandom = new Random(this.codeSeed);
+            for (let i = 0; i < 38; ++i) codeRandom.pair();
+            return Array.from({length: 4}, () => codeRandom.pair().toString(16).padStart(2, '0')).join('');
+        }
+        height(x, y) { return this.heights[(y & HEIGHT_SAMPLE_WRAP_MASK) * HEIGHT_SAMPLES_PER_SIDE + (x & HEIGHT_SAMPLE_WRAP_MASK)]; }
+        shape(x, y) { return this.shapes[y * PLAYABLE_CELLS_PER_SIDE + x]; }
+        inside(x, y) { return x >= 0 && y >= 0 && x < PLAYABLE_CELLS_PER_SIDE && y < PLAYABLE_CELLS_PER_SIDE; }
+        head(x, y) { return this.inside(x, y) ? this.objects[this.heads[y * PLAYABLE_CELLS_PER_SIDE + x]] || null : null; }
         flat(x, y) { return this.inside(x, y) && this.shape(x, y) === TERRAIN_SHAPE.FLAT; }
         filterLine(start, stride, transform, work) {
-            for (let i = 34; i >= 0; --i) {
-                work[i] = this.heights[start + (i & 31) * stride];
+            for (let i = work.length - 1; i >= 0; --i) {
+                work[i] = this.heights[start + (i & HEIGHT_SAMPLE_WRAP_MASK) * stride];
             }
             transform(work);
-            for (let i = 31; i >= 0; --i) {
+            for (let i = LAST_HEIGHT_SAMPLE_INDEX; i >= 0; --i) {
                 this.heights[start + i * stride] = work[i];
             }
         }
         filterRowsAndColumns(transform, work) {
             for (let pass = 0; pass < 2; ++pass) {
-                for (let row = 31; row >= 0; --row) this.filterLine(row * 32,1,transform,work);
-                for (let column = 31; column >= 0; --column) this.filterLine(column,32,transform,work);
+                for (let row = LAST_HEIGHT_SAMPLE_INDEX; row >= 0; --row) this.filterLine(row * HEIGHT_SAMPLES_PER_SIDE,1,transform,work);
+                for (let column = LAST_HEIGHT_SAMPLE_INDEX; column >= 0; --column) this.filterLine(column,HEIGHT_SAMPLES_PER_SIDE,transform,work);
             }
         }
         generate() {
             // The original seeded unused scratch bytes here. Their values are
             // overwritten by filtering, but the 81 PRNG advances remain essential.
             for (let i = 0; i < 81; ++i) this.random.next();
-            const work = new Uint8Array(35);
+            const work = new Uint8Array(HEIGHT_SAMPLES_PER_SIDE + 3);
             const scale = this.number === 0 ? 24 : this.random.sum() + 14;
-            for (let y = 31; y >= 0; --y) for (let x = 31; x >= 0; --x) this.heights[y * 32 + x] = this.random.next();
+            for (let y = LAST_HEIGHT_SAMPLE_INDEX; y >= 0; --y) for (let x = LAST_HEIGHT_SAMPLE_INDEX; x >= 0; --x)
+                this.heights[y * HEIGHT_SAMPLES_PER_SIDE + x] = this.random.next();
             this.filterRowsAndColumns(averageFourHeights, work);
-            for (let y = 31; y >= 0; --y) for (let x = 31; x >= 0; --x) {
+            for (let y = LAST_HEIGHT_SAMPLE_INDEX; y >= 0; --y) for (let x = LAST_HEIGHT_SAMPLE_INDEX; x >= 0; --x) {
                 let height = byte(Math.floor((this.height(x, y) - 128) * scale / 256) + 6);
                 if (height & 128) height = 0;
-                this.heights[y * 32 + x] = Math.min(height + 1, 11);
+                this.heights[y * HEIGHT_SAMPLES_PER_SIDE + x] = Math.min(height + 1, 11);
             }
             this.filterRowsAndColumns(clampHeightExtrema, work);
-            for (let y = 30; y >= 0; --y) for (let x = 30; x >= 0; --x) {
-                this.shapes[y * 31 + x] = classify(this.height(x, y), this.height(x + 1, y), this.height(x, y + 1), this.height(x + 1, y + 1));
+            for (let y = PLAYABLE_CELLS_PER_SIDE - 1; y >= 0; --y) for (let x = PLAYABLE_CELLS_PER_SIDE - 1; x >= 0; --x) {
+                this.shapes[y * PLAYABLE_CELLS_PER_SIDE + x] = classify(this.height(x, y), this.height(x + 1, y), this.height(x, y + 1), this.height(x + 1, y + 1));
             }
         }
         allocate(model, id) {
@@ -176,14 +200,15 @@ window.Sentinel = window.Sentinel || {};
             const support = this.head(x, y);
             if (!this.flat(x, y) || (support && ![MODEL.BOULDER, MODEL.PEDESTAL].includes(support.model))) return false;
             object.x = x; object.y = y; object.support = support ? support.id : -1;
-            object.z = support ? support.z + (support.model === MODEL.BOULDER ? 0.5 : 1) : this.height(x, y) + 224 / 256;
+            const base = support ? supportTopElevation(support) : this.height(x, y);
+            object.z = base + OBJECT_ORIGIN_ABOVE_BASE;
             object.heading = byte((this.random.next() & 248) + 96);
-            this.heads[y * 31 + x] = object.id;
+            this.heads[y * PLAYABLE_CELLS_PER_SIDE + x] = object.id;
             return true;
         }
         detach(object) {
-            if (this.heads[object.y * 31 + object.x] !== object.id) return false;
-            this.heads[object.y * 31 + object.x] = object.support;
+            if (this.heads[object.y * PLAYABLE_CELLS_PER_SIDE + object.x] !== object.id) return false;
+            this.heads[object.y * PLAYABLE_CELLS_PER_SIDE + object.x] = object.support;
             this.objects[object.id] = null;
             return true;
         }
@@ -205,7 +230,7 @@ window.Sentinel = window.Sentinel || {};
             for (let region = 0; region < 64; ++region) {
                 const x0 = (region & 7) * 4, y0 = (region >>> 3) * 4;
                 const best = {x: 0, y: 0, height: 0};
-                for (let y = y0; y < Math.min(y0 + 4, 31); ++y) for (let x = x0; x < Math.min(x0 + 4, 31); ++x) {
+                for (let y = y0; y < Math.min(y0 + 4, PLAYABLE_CELLS_PER_SIDE); ++y) for (let x = x0; x < Math.min(x0 + 4, PLAYABLE_CELLS_PER_SIDE); ++x) {
                     const height = this.height(x, y);
                     if (!this.flat(x, y) || height < best.height) continue;
                     best.x = x; best.y = y; best.height = height;
@@ -268,5 +293,7 @@ window.Sentinel = window.Sentinel || {};
         if (!cache.has(number)) cache.set(number, new Landscape(number).code);
         return cache.get(number);
     }
-    S.World = {MODEL, MODEL_INFO, TERRAIN_SHAPE, TERRAIN_TOPOLOGY, Random, Landscape, classify, secret, packBCD};
+    S.World = {HEIGHT_SAMPLES_PER_SIDE, PLAYABLE_CELLS_PER_SIDE, LAST_HEIGHT_SAMPLE_INDEX, HEIGHT_SAMPLE_WRAP_MASK,
+        MODEL, MODEL_INFO, objectBaseElevation, supportTopElevation,
+        TERRAIN_SHAPE, TERRAIN_TOPOLOGY, Random, Landscape, classify, secret, packBCD};
 }(window.Sentinel));

@@ -118,8 +118,10 @@
             this.paused = true; this.resetClock(); this.unlock();
         }
         resumeBackgroundAudio() {
-            if (!this.paused && this.screen !== 'overview' && !document.hidden && this.sound.context)
+            if (!this.paused && this.screen !== 'overview' && !document.hidden && this.sound.context) {
+                this.resetClock();
                 this.sound.enable();
+            }
         }
         title() {
             this.screen = 'welcome'; this.paused = false; this.unlock(); this.sound.silence(); this.introMusic = false;

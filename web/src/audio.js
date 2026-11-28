@@ -77,7 +77,7 @@
             this.melodyNotes = null; this.nextNote = 0; this.noteCountdown = 0; this.muted = false;
             this.warning = false; this.warningCountdown = 0;
             this.paused = false;
-            this.random = new S.World.Random(0x1234, 1, 0x5678);
+            this.random = new S.World.Random(0x5678011234);
         }
         enable() {
             this.paused = false;
