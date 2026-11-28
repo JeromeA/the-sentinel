@@ -28,14 +28,16 @@
         pitchPeriod, nextEnvelopePeriod, secondPitchStep, secondPitchSteps,
         thirdPitchStep, thirdPitchSteps
     ], channel, durationTicks) {
+        const phases = [{step: firstPitchStep, steps: firstPitchSteps},
+            {step: secondPitchStep, steps: secondPitchSteps}, {step: thirdPitchStep, steps: thirdPitchSteps}]
+            .filter(phase => phase.steps > 0);
         return {
             channel, durationTicks,
             control: {voice: control & 3, noise: Boolean(control & 4), octaveReduction: (control >>> 3) & 7},
-            level, pitch, pitchPeriod,
+            level, pitch,
             envelope: {period: envelopePeriod, step: envelopeStep, steps: envelopeSteps,
                 nextStep: nextEnvelopeStep, nextSteps: nextEnvelopeSteps, nextPeriod: nextEnvelopePeriod},
-            pitchPhases: [{step: firstPitchStep, steps: firstPitchSteps},
-                {step: secondPitchStep, steps: secondPitchSteps}, {step: thirdPitchStep, steps: thirdPitchSteps}]
+            pitchModulation: pitchPeriod < 128 && phases.length ? {period: pitchPeriod, phases} : null
         };
     }
     // Routing and the redraw-noise lifetime belong to each cue, rather than
@@ -111,12 +113,14 @@
         get melodyPlaying() { return this.melodyNotes !== null; }
         melody(notes) { this.melodyNotes = notes; this.nextNote = 0; this.noteCountdown = 0; }
         effect(definition, pitch) {
-            if (this.muted || !definition) return;
+            if (!definition) return;
             const {channel, durationTicks, ...template} = definition;
             const effect = {...template, envelope: {...template.envelope}};
             if (pitch !== undefined) effect.pitch = pitch;
-            this.voices[channel] = {effect, envelopeCountdown: effect.envelope.period, pitchCountdown: effect.pitchPeriod,
-                pitchStep: effect.pitchPhases[0].step, pitchSteps: effect.pitchPhases[0].steps, phase: 0, frequency: 100,
+            const modulation = effect.pitchModulation;
+            this.voices[channel] = {effect, envelopeCountdown: effect.envelope.period,
+                pitchModulation: modulation ? {countdown: modulation.period, phase: 0, stepsLeft: modulation.phases[0].steps} : null,
+                frequency: 100,
                 ticksLeft: durationTicks};
         }
         tick(random = this.random) {
@@ -140,7 +144,6 @@
             for (let slot = this.voices.length - 1; slot >= 0; --slot) {
                 const voice = this.voices[slot];
                 if (!voice) continue;
-                if (this.muted) { this.voices[slot] = null; continue; }
                 // The redraw noise owns its timeout. Replacing it with another
                 // effect or note must never leave a timer that silences that sound.
                 if (voice.ticksLeft !== undefined && --voice.ticksLeft <= 0) {
@@ -157,23 +160,22 @@
                         envelope.step = envelope.nextStep; envelope.steps = envelope.nextSteps;
                         envelope.period = envelope.nextPeriod; voice.envelopeCountdown = envelope.nextPeriod;
                     }
-                    --envelope.steps; const level = (effect.level + envelope.step) & 255;
-                    effect.level = level & 128 ? 0 : Math.min(level, 15);
+                    --envelope.steps;
+                    effect.level = Math.max(0, Math.min(effect.level + envelope.step, 15));
                 }
-                if (!(voice.pitchCountdown & 128)) {
-                    if (voice.pitchCountdown >= 2) --voice.pitchCountdown;
+                const modulation = voice.pitchModulation;
+                if (modulation) {
+                    const cycle = effect.pitchModulation;
+                    if (modulation.countdown >= 2) --modulation.countdown;
                     else {
-                        voice.pitchCountdown = effect.pitchPeriod;
-                        let guard = 0;
-                        while (!voice.pitchSteps && ++guard < 4) {
-                            voice.phase = (voice.phase + 1) % 3;
-                            const phase = effect.pitchPhases[voice.phase];
-                            voice.pitchStep = phase.step; voice.pitchSteps = phase.steps;
+                        modulation.countdown = cycle.period;
+                        if (!modulation.stepsLeft) {
+                            modulation.phase = (modulation.phase + 1) % cycle.phases.length;
+                            modulation.stepsLeft = cycle.phases[modulation.phase].steps;
                         }
-                        if (voice.pitchSteps) {
-                            --voice.pitchSteps; effect.pitch = (effect.pitch + voice.pitchStep) & 255;
-                            d = divisor(effect.pitch, effect.control.octaveReduction);
-                        }
+                        --modulation.stepsLeft;
+                        effect.pitch = (effect.pitch + cycle.phases[modulation.phase].step) & 255;
+                        d = divisor(effect.pitch, effect.control.octaveReduction);
                     }
                 }
                 voice.frequency = d ? Math.min(18000, 1193182 / d) : 0;

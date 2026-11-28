@@ -70,17 +70,26 @@ window.Sentinel = window.Sentinel || {};
         return {vertices, faces};
     }
 
+    const RESOURCE_WIDTH = 320, RESOURCE_HEIGHT = 200, RESOURCE_PLANE_COUNT = 4;
+    const PLANE_WORD_BYTES = 2, PIXELS_PER_RESOURCE_GROUP = PLANE_WORD_BYTES * 8;
+    const RESOURCE_GROUP_BYTES = RESOURCE_PLANE_COUNT * PLANE_WORD_BYTES;
+    const RESOURCE_PIXEL_COUNT = RESOURCE_WIDTH * RESOURCE_HEIGHT;
+    const RESOURCE_GROUP_COUNT = RESOURCE_PIXEL_COUNT / PIXELS_PER_RESOURCE_GROUP;
+    const RESOURCE_BYTE_COUNT = RESOURCE_GROUP_COUNT * RESOURCE_GROUP_BYTES;
+
     function decodeResource(raw) {
-        if (raw.length !== 32000) throw new Error('A Sentinel resource must contain 32000 bytes');
-        const pixels = new Uint8Array(320 * 200);
-        for (let group = 0; group < 4000; ++group) {
-            for (let bit = 0; bit < 16; ++bit) {
-                let color = 0;
-                for (let p = 0; p < 4; ++p) {
-                    const plane = (raw[group * 8 + p * 2] << 8) | raw[group * 8 + p * 2 + 1];
-                    color |= ((plane >>> (15 - bit)) & 1) << p;
-                }
-                pixels[group * 16 + bit] = color;
+        if (raw.length !== RESOURCE_BYTE_COUNT) throw new Error(`A Sentinel resource must contain ${RESOURCE_BYTE_COUNT} bytes`);
+        const pixels = new Uint8Array(RESOURCE_PIXEL_COUNT);
+        for (let group = 0; group < RESOURCE_GROUP_COUNT; ++group) {
+            const at = group * RESOURCE_GROUP_BYTES;
+            const plane0 = (raw[at] << 8) | raw[at + 1];
+            const plane1 = (raw[at + PLANE_WORD_BYTES] << 8) | raw[at + PLANE_WORD_BYTES + 1];
+            const plane2 = (raw[at + 2 * PLANE_WORD_BYTES] << 8) | raw[at + 2 * PLANE_WORD_BYTES + 1];
+            const plane3 = (raw[at + 3 * PLANE_WORD_BYTES] << 8) | raw[at + 3 * PLANE_WORD_BYTES + 1];
+            for (let pixel = 0; pixel < PIXELS_PER_RESOURCE_GROUP; ++pixel) {
+                const shift = PIXELS_PER_RESOURCE_GROUP - 1 - pixel;
+                pixels[group * PIXELS_PER_RESOURCE_GROUP + pixel] = ((plane0 >>> shift) & 1) |
+                    (((plane1 >>> shift) & 1) << 1) | (((plane2 >>> shift) & 1) << 2) | (((plane3 >>> shift) & 1) << 3);
             }
         }
         return pixels;
@@ -126,9 +135,35 @@ window.Sentinel = window.Sentinel || {};
             for (const face of metadata.faces) if (!face.palette_pair || face.palette_pair.some(n => !Number.isInteger(n) || n < 0 || n > 15)) throw new Error(name + ': invalid face palette');
             return {...metadata, materials: metadata.faces, ...mesh};
         });
-        const [font, icons, mountains] = await Promise.all([readPNG(files['images/font.png']),
-            readPNG(files['images/color.png']), readSVG(files['images/title-mountains.svg'])]);
-        if (font.width !== 128 || font.height !== 32 || icons.width !== 80 || icons.height !== 8) throw new Error('Font must be 128×32 and icons 80×8');
+        const fontLayout = json('images/font.json'), iconLayout = json('images/icons.json');
+        const {first_character: first, glyph_count: count, columns, glyph_width: glyphWidth, glyph_height: glyphHeight} = fontLayout;
+        if (![count,columns,glyphWidth,glyphHeight].every(n => Number.isInteger(n) && n > 0) ||
+            !Number.isInteger(first) || first < 0 || first > 63 || first + count <= 63 || first + count > 65536)
+            throw new Error('Font layout must contain positive dimensions and the ? fallback');
+        if (![iconLayout.tile_width,iconLayout.tile_height].every(n => Number.isInteger(n) && n > 0) ||
+            !Array.isArray(iconLayout.tiles) || !iconLayout.tiles.length) throw new Error('Invalid icon tile layout');
+        const names = iconLayout.tiles.map(tile => tile.name);
+        if (names.some(name => typeof name !== 'string' || !name) || new Set(names).size !== names.length ||
+            ['robot','tree_left','tree_right','boulder_left','boulder_right','golden_robot'].some(name => !names.includes(name)))
+            throw new Error('Icon layout requires unique names and every energy icon');
+        const banks = iconLayout.banks;
+        const packedBank = Array.isArray(banks) && banks.find(bank => bank.layout === 'packed');
+        if (!packedBank) throw new Error('Icon layout requires a packed color bank');
+        const readBank = async bank => {
+            if (!Array.isArray(bank.palette) || bank.palette.length !== (bank.layout === 'cga' ? 4 : 16) ||
+                bank.palette.some(rgb => !Array.isArray(rgb) || rgb.length !== 3 || rgb.some(c => !Number.isInteger(c) || c < 0 || c > 255)))
+                throw new Error('Invalid icon bank palette');
+            const image = await readPNG(files['images/' + bank.file]);
+            if (image.width !== iconLayout.tiles.length * iconLayout.tile_width || image.height !== iconLayout.tile_height)
+                throw new Error('Icon image dimensions differ from its tile layout');
+            return {...image, layout: iconLayout, palette: bank.palette.map(([r,g,b]) => (r << 16) | (g << 8) | b)};
+        };
+        const [fontImage, icons, mountains] = await Promise.all([readPNG(files['images/' + fontLayout.file]),
+            readBank(packedBank), readSVG(files['images/title-mountains.svg'])]);
+        if (fontImage.width !== columns * glyphWidth || fontImage.height !== Math.ceil(count / columns) * glyphHeight)
+            throw new Error('Font image dimensions differ from its glyph layout');
+        const font = {...fontImage, layout: fontLayout};
+        if (forEditing) await Promise.all(banks.filter(bank => bank !== packedBank).map(readBank));
         const resources = {};
         const resourceNames = forEditing ? ['Sentry','Skybox','Tfinal'] : ['Skybox','Tfinal'];
         for (const name of resourceNames) resources[name] = decodeResource(bytes(files['original/' + name + '.bin']));

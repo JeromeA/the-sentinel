@@ -1,19 +1,18 @@
 /* Game state and actions have no dependency on DOM, audio or Three.js. */
 (function (S) {
     'use strict';
-    const {MODEL: M, MODEL_INFO, objectBaseElevation, supportTopElevation, Landscape} = S.World;
+    const {MODEL: M, MODEL_INFO, wrapTurns, oppositeHeadingTurns, objectBaseElevation, supportTopElevation, Landscape} = S.World;
     const TAU = Math.PI * 2;
-    const HEADING_UNITS_PER_TURN = 256;
     const ENEMY_CLOCK_UPDATES_PER_TICK = 95 / 256;
     // Delays/cooldowns count enemy-clock updates, not simulation ticks.
-    // Counters stop at 1 (ready). View cones are full widths in heading units;
+    // Counters stop at 1 (ready). View cones are full widths in turns;
     // sight/steering compare half of that angle. Tree range is strict per-axis
     // distance in terrain squares, rather than a circular radius.
     const ENEMY_BEHAVIOR = Object.freeze({
         sentry: {acquisitionDelay: 120, drainCooldown: 30, rotationCooldown: 200,
-            fullViewConeHeadingUnits: 20},
-        meanie: {summonDelay: 50, turnCooldown: 10, turnStepHeadingUnits: 8,
-            fullViewConeHeadingUnits: 20, fullSummonViewConeHeadingUnits: 40,
+            fullViewConeTurns: 5 / 64},
+        meanie: {summonDelay: 50, turnCooldown: 10, turnStepTurns: 1 / 32,
+            fullViewConeTurns: 5 / 64, fullSummonViewConeTurns: 5 / 32,
             treeAxisLimitSquares: 10}
     });
     const VISIBILITY = Object.freeze({NONE: 0, PARTIAL: 64, FULL: 128});
@@ -45,31 +44,31 @@
          * Player actions use the cursor ray's surface contact instead. */
         clearLine(from, to, ignored = []) {
             const world = this.landscape;
-            const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+            const dx = to.x - from.x, dy = to.y - from.y, elevationDelta = to.elevation - from.elevation;
             const distance = Math.hypot(dx, dy);
             const steps = Math.max(2, Math.ceil(distance * 32));
             for (let i = 1; i < steps; ++i) {
-                const t = i / steps, x = from.x + dx * t, y = from.y + dy * t, z = from.z + dz * t;
-                if (world.surface(x, y) > z + 0.015) return false;
+                const t = i / steps, x = from.x + dx * t, y = from.y + dy * t, elevation = from.elevation + elevationDelta * t;
+                if (world.surface(x, y) > elevation + 0.015) return false;
                 for (let object = world.head(Math.floor(x), Math.floor(y)); object; object = world.objects[object.support]) {
                     if (ignored.includes(object.id)) continue;
                     /* Objects are centered in their square; do not fill the whole
                      * square with an invisible wall around a slender tree. */
                     if (Math.abs(x - object.x - 0.5) > 0.28 || Math.abs(y - object.y - 0.5) > 0.28) continue;
-                    if (object.z + MODEL_INFO[object.model].sightTop > z && objectBaseElevation(object) < z) return false;
+                    if (object.elevation + MODEL_INFO[object.model].sightTop > elevation && objectBaseElevation(object) < elevation) return false;
                 }
             }
             return true;
         }
-        sight(observer, target, fullConeHeadingUnits = ENEMY_BEHAVIOR.sentry.fullViewConeHeadingUnits) {
+        sight(observer, target, fullConeTurns = ENEMY_BEHAVIOR.sentry.fullViewConeTurns) {
             if (!observer || !target || observer.id === target.id) return VISIBILITY.NONE;
             const dx = target.x - observer.x, dy = target.y - observer.y;
             const bearing = Math.atan2(dx, dy);
-            const halfConeRadians = fullConeHeadingUnits / (2 * HEADING_UNITS_PER_TURN) * TAU;
-            if (Math.abs(angleDifference(bearing, observer.heading / HEADING_UNITS_PER_TURN * TAU)) > halfConeRadians) return VISIBILITY.NONE;
-            const from = {x: observer.x + 0.5, y: observer.y + 0.5, z: observer.z};
-            const upper = {x: target.x + 0.5, y: target.y + 0.5, z: target.z};
-            const lower = {...upper, z: objectBaseElevation(target)};
+            const halfConeRadians = fullConeTurns / 2 * TAU;
+            if (Math.abs(angleDifference(bearing, observer.headingTurns * TAU)) > halfConeRadians) return VISIBILITY.NONE;
+            const from = {x: observer.x + 0.5, y: observer.y + 0.5, elevation: observer.elevation};
+            const upper = {x: target.x + 0.5, y: target.y + 0.5, elevation: target.elevation};
+            const lower = {...upper, elevation: objectBaseElevation(target)};
             const ignore = [observer.id, target.id];
             if (target.support >= 0) ignore.push(target.support);
             const top = this.clearLine(from, upper, ignore);
@@ -87,20 +86,20 @@
             if (!contact || !this.player) return false;
             const {x,y,point,kind,supportId,downward} = contact, world = this.landscape;
             if (!world.inside(x,y) || !world.flat(x,y) || (x === this.player.x && y === this.player.y)) return false;
-            if (!point || ![point.x,point.y,point.z].every(Number.isFinite) ||
+            if (!point || ![point.x,point.y,point.elevation].every(Number.isFinite) ||
                 point.x < x || point.x > x + 1 || point.y < y || point.y > y + 1) return false;
             const support = this.supportAt(x,y);
             if (kind !== support.kind || supportId !== (support.object ? support.object.id : null)) return false;
             // Occlusion is resolved by the cursor ray's first surface hit.
             // Never replace that contact with a square-center visibility test.
-            if (kind === 'ground') return downward && Math.abs(point.z - world.height(x,y)) < 0.00001;
+            if (kind === 'ground') return downward && Math.abs(point.elevation - world.height(x,y)) < 0.00001;
             const object = support.object;
             if (kind === 'boulder') return Math.hypot(point.x - x - 0.5,point.y - y - 0.5) <= 7 / 16 + 0.015 &&
-                point.z >= objectBaseElevation(object) - 0.015 && point.z <= supportTopElevation(object) + 0.015;
+                point.elevation >= objectBaseElevation(object) - 0.015 && point.elevation <= supportTopElevation(object) + 0.015;
             // Original pedestal contact is its top 1/16-height band, not its sides.
             const top = supportTopElevation(object);
             return downward && Math.max(Math.abs(point.x - x - 0.5),Math.abs(point.y - y - 0.5)) < 100 / 256 &&
-                point.z >= top - 1 / 16 && point.z <= top + 0.00001;
+                point.elevation >= top - 1 / 16 && point.elevation <= top + 0.00001;
         }
         action(action, contact) {
             if (this.status !== 'playing') return false;
@@ -146,7 +145,7 @@
             const object = world.allocate(model);
             if (!object) return this.fail('NO FREE OBJECT SLOTS');
             if (!world.attach(object, contact.x, contact.y)) { world.objects[object.id] = null; return this.fail('CANNOT CREATE HERE'); }
-            if (model === M.ROBOT) object.heading = this.player.heading ^ 128;
+            if (model === M.ROBOT) object.headingTurns = oppositeHeadingTurns(this.player.headingTurns);
             this.changeEnergy(-MODEL_INFO[model].energy); this.changed('create', object);
             return true;
         }
@@ -154,7 +153,7 @@
             const world = this.landscape, previous = this.player;
             const robot = world.allocate(M.ROBOT);
             if (!robot) return this.fail('NO FREE ROBOT SLOT');
-            if (!world.placeFlat(robot, Math.floor(previous.z) + 1)) { world.objects[robot.id] = null; return this.fail('NO HYPERSPACE DESTINATION'); }
+            if (!world.placeFlat(robot, Math.floor(previous.elevation) + 1)) { world.objects[robot.id] = null; return this.fail('NO HYPERSPACE DESTINATION'); }
             if (this.energy < 3) {
                 world.detach(robot); this.lose('HYPERSPACE NEEDS THREE ENERGY',cause); return false;
             }
@@ -195,9 +194,9 @@
         makeMeanie(owner, target) {
             const world = this.landscape;
             const range = ENEMY_BEHAVIOR.meanie.treeAxisLimitSquares;
-            const trees = world.objects.filter(o => o && o.model === M.TREE && Math.abs(o.x - target.x) < range && Math.abs(o.y - target.y) < range);
-            for (const tree of trees.sort((a, b) => b.id - a.id)) {
-                if (this.sight(target, tree, ENEMY_BEHAVIOR.meanie.fullSummonViewConeHeadingUnits) === VISIBILITY.NONE) continue;
+            for (const tree of world.occupiedObjectsHighestSlotFirst()) {
+                if (tree.model !== M.TREE || Math.abs(tree.x - target.x) >= range || Math.abs(tree.y - target.y) >= range) continue;
+                if (this.sight(target, tree, ENEMY_BEHAVIOR.meanie.fullSummonViewConeTurns) === VISIBILITY.NONE) continue;
                 tree.model = M.MEANIE; tree.meanieTarget = target.id;
                 owner.meanie = tree.id; owner.target = target.id;
                 owner.scanDelay = ENEMY_BEHAVIOR.meanie.summonDelay; owner.absorbDelay = 1; owner.sight = VISIBILITY.PARTIAL;
@@ -210,9 +209,8 @@
             let partialPlayer = null;
             // Fully visible robots have priority, highest slot first. Only the
             // player's robot is worth retaining when merely partially visible.
-            for (let slot = 63; slot >= 0; --slot) {
-                const object = world.objects[slot];
-                if (!object || object.model !== M.ROBOT) continue;
+            for (const object of world.occupiedObjectsHighestSlotFirst()) {
+                if (object.model !== M.ROBOT) continue;
                 const visibility = this.sight(owner,object);
                 if (visibility === VISIBILITY.FULL && world.head(object.x,object.y) === object)
                     return {object, visibility, drainImmediately: false};
@@ -222,9 +220,8 @@
             // Other energy sources drain immediately, but only when exposed.
             // Bare trees are already the minimum-energy form; leave them alone
             // instead of continually absorbing and replanting the same forest.
-            for (let slot = 63; slot >= 0; --slot) {
-                const object = world.objects[slot];
-                if (!object || ![M.TREE,M.BOULDER].includes(object.model) ||
+            for (const object of world.occupiedObjectsHighestSlotFirst()) {
+                if (![M.TREE,M.BOULDER].includes(object.model) ||
                     (object.support < 0 && object.model !== M.BOULDER) || world.head(object.x,object.y) !== object) continue;
                 const visibility = this.sight(owner,object);
                 if (visibility === VISIBILITY.FULL) return {object, visibility, drainImmediately: true};
@@ -233,12 +230,12 @@
         }
         updateMeanie(owner, meanie) {
             const target = this.landscape.objects[meanie.meanieTarget];
-            const difference = target ? angleDifference(Math.atan2(target.x - meanie.x, target.y - meanie.y), meanie.heading / HEADING_UNITS_PER_TURN * TAU) : 0;
-            const halfConeRadians = ENEMY_BEHAVIOR.meanie.fullViewConeHeadingUnits / (2 * HEADING_UNITS_PER_TURN) * TAU;
+            const difference = target ? angleDifference(Math.atan2(target.x - meanie.x, target.y - meanie.y), meanie.headingTurns * TAU) : 0;
+            const halfConeRadians = ENEMY_BEHAVIOR.meanie.fullViewConeTurns / 2 * TAU;
             if (target && Math.abs(difference) > halfConeRadians) {
-                meanie.heading = (meanie.heading + Math.sign(difference) * ENEMY_BEHAVIOR.meanie.turnStepHeadingUnits) & 255;
+                meanie.headingTurns = wrapTurns(meanie.headingTurns + Math.sign(difference) * ENEMY_BEHAVIOR.meanie.turnStepTurns);
                 owner.scanDelay = ENEMY_BEHAVIOR.meanie.turnCooldown; this.emit('meanieTurn');
-            } else if (!target || target.id !== this.playerId || this.sight(meanie, target, ENEMY_BEHAVIOR.meanie.fullViewConeHeadingUnits) === VISIBILITY.NONE) {
+            } else if (!target || target.id !== this.playerId || this.sight(meanie, target, ENEMY_BEHAVIOR.meanie.fullViewConeTurns) === VISIBILITY.NONE) {
                 meanie.model = M.TREE; owner.meanie = -1; owner.absorbDelay = 0;
                 this.changed('meanieEnd', meanie);
             } else {
@@ -272,7 +269,7 @@
             } else {
                 owner.target = -1; owner.sight = VISIBILITY.NONE;
                 if (owner.turnDelay <= 1) {
-                    owner.heading = (owner.heading + owner.turnStep) & 255;
+                    owner.headingTurns = wrapTurns(owner.headingTurns + owner.turnStepTurns);
                     owner.turnDelay = ENEMY_BEHAVIOR.sentry.rotationCooldown;
                     this.emit('sentryTurn');
                 }

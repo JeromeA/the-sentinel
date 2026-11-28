@@ -17,12 +17,12 @@
         overshootScale: 0.5, damping: 2, endTaperPower: 2 // Dimensionless settling controls.
     });
     const ENERGY_ICONS = Object.freeze({
-        GOLDEN_ROBOT: {energy: 15, tiles: [6]},
-        ROBOT: {energy: 3, tiles: [1]},
-        BOULDER: {energy: 2, tiles: [4,5]},
-        TREE: {energy: 1, tiles: [2,3]}
+        GOLDEN_ROBOT: {energy: 15, tiles: ['golden_robot']},
+        ROBOT: {energy: 3, tiles: ['robot']},
+        BOULDER: {energy: 2, tiles: ['boulder_left','boulder_right']},
+        TREE: {energy: 1, tiles: ['tree_left','tree_right']}
     });
-    const {MODEL, TERRAIN_SHAPE: SHAPE, PLAYABLE_CELLS_PER_SIDE} = S.World;
+    const {MODEL, TERRAIN_SHAPE: SHAPE, PLAYABLE_CELLS_PER_SIDE, quantizeHeadingTurns} = S.World;
     const ALTERNATE_FLAT_COLOR = {contour: 1, fill: 1};
     const TERRAIN_COLORS = Object.freeze({
         [SHAPE.FLAT]: [{contour: 3, fill: 3}, {contour: 3, fill: 3}],
@@ -109,7 +109,7 @@
         // The PNG stores editable EGA swatches; its indices select VGA HUD colors.
         for (let i = 0; i < data.length; i += 4) {
             const swatch = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
-            const index = assets.palette.indexOf(swatch);
+            const index = image.palette.indexOf(swatch);
             if (index < 0) throw new Error('Unknown icon palette swatch');
             const color = palette[index];
             data[i] = color >>> 16; data[i + 1] = (color >>> 8) & 255; data[i + 2] = color & 255;
@@ -117,10 +117,21 @@
         return {data, width: image.width, height: image.height};
     }
 
+    // Game points use map x/y plus elevation. Three.js is Y-up and faces -Z.
+    function appendSceneVertex(positions, x, y, elevation) {
+        positions.push(x,elevation,-y);
+    }
+    function positionAtCellCenter(position, object) {
+        position.set(object.x + 0.5,object.elevation,-object.y - 0.5);
+    }
+    function gamePointFromScene(point) {
+        return {x: point.x,y: -point.z,elevation: point.y};
+    }
+
     function appendModelFace(positions, model, face) {
         for (let i = 1; i + 1 < face.length; ++i) for (const vertex of [face[0],face[i],face[i + 1]]) {
             const [x,y,z] = model.vertices[vertex];
-            positions.push(x,z,-y);
+            appendSceneVertex(positions,x,y,z);
         }
     }
 
@@ -128,6 +139,7 @@
         constructor(assets) {
             this.scene = new T.Scene(); this.camera = new T.OrthographicCamera(0, 640, 0, 400, -10, 10);
             this.font = texture(fontImage(assets.font)); this.icons = texture(iconImage(assets));
+            this.fontLayout = assets.font.layout; this.iconLayout = assets.icons.layout;
             this.pool = []; this.cursor = 0;
         }
         begin() { this.cursor = 0; }
@@ -176,13 +188,20 @@
             if (align === 'center') x -= text.length * size / 2;
             if (align === 'right') x -= text.length * size;
             for (let i = 0; i < text.length; ++i) {
-                let c = text.charCodeAt(i) - 32;
-                if (c < 0 || c >= 64) c = 31;
+                const layout = this.fontLayout;
+                let c = text.charCodeAt(i) - layout.first_character;
+                if (c < 0 || c >= layout.glyph_count) c = '?'.charCodeAt(0) - layout.first_character;
+                const width = layout.glyph_width / this.font.image.width, height = layout.glyph_height / this.font.image.height;
                 this.quad(x + i * size, y, size, size, color, this.font,
-                    [(c & 15) / 16, (c >>> 4) / 4, 1 / 16, 1 / 4]);
+                    [(c % layout.columns) * width, Math.floor(c / layout.columns) * height, width, height]);
             }
         }
-        tile(tile, x, y, size = 16) { this.quad(x, y, size, size, 0xffffff, this.icons, [tile / 10, 0, 0.1, 1]); }
+        tile(name, x, y, size = 16) {
+            const index = this.iconLayout.tiles.findIndex(tile => tile.name === name);
+            const width = this.iconLayout.tile_width / this.icons.image.width, height = this.iconLayout.tile_height / this.icons.image.height;
+            this.quad(x, y, size, size, 0xffffff, this.icons,
+                [index * this.iconLayout.tile_width / this.icons.image.width, 0, width, height]);
+        }
         panel(x, y, w, h) {
             this.quad(x, y, w, h, 0x000013, null, null, 0.94);
             this.quad(x, y, w, 2, 0x22aaaa); this.quad(x, y + h - 2, w, 2, 0x22aaaa);
@@ -334,11 +353,10 @@
                 context.drawImage(this.assets.mountains,0,0,canvas.width,canvas.height);
                 context.imageSmoothingEnabled = false;
                 context.drawImage(artwork,0,0,canvas.width,canvas.height);
-                const rgba = context.getImageData(0,0,canvas.width,canvas.height).data;
-                const data = new Uint8Array(rgba.length), stride = canvas.width * 4;
-                for (let y = 0; y < canvas.height; ++y)
-                    data.set(rgba.subarray(y * stride,(y + 1) * stride),(canvas.height - 1 - y) * stride);
-                this.resourceMaps.set(key,texture({data, width: canvas.width, height: canvas.height}));
+                const map = new T.CanvasTexture(canvas);
+                map.magFilter = map.minFilter = T.NearestFilter;
+                map.colorSpace = T.SRGBColorSpace; map.generateMipmaps = false;
+                this.resourceMaps.set(key,map);
             }
             return this.resourceMaps.get(key);
         }
@@ -501,8 +519,8 @@
             const world = game.landscape, positions = [], contours = [], faceCells = [], buckets = new Map();
             const geometry = new T.BufferGeometry(), materials = [];
             for (let y = 0; y < PLAYABLE_CELLS_PER_SIDE; ++y) for (let x = 0; x < PLAYABLE_CELLS_PER_SIDE; ++x) {
-                const points = [[x,world.height(x,y),-y], [x+1,world.height(x+1,y),-y],
-                    [x,world.height(x,y+1),-y-1], [x+1,world.height(x+1,y+1),-y-1]];
+                const points = [[x,y,world.height(x,y)], [x+1,y,world.height(x+1,y)],
+                    [x,y+1,world.height(x,y+1)], [x+1,y+1,world.height(x+1,y+1)]];
                 const shape = world.shape(x, y), topology = S.World.TERRAIN_TOPOLOGY[shape];
                 const triangles = topology.triangles;
                 for (let t = 0; t < 2; ++t) {
@@ -513,7 +531,7 @@
                     const bucket = buckets.get(key);
                     const hiddenEdge = topology.interiorEdges[t];
                     for (let vertex = 0; vertex < 3; ++vertex) {
-                        bucket.positions.push(...points[triangles[t][vertex]]);
+                        appendSceneVertex(bucket.positions,...points[triangles[t][vertex]]);
                         for (let edge = 0; edge < 3; ++edge)
                             bucket.contours.push((topology.singleQuad && edge === hiddenEdge) || edge === vertex ? 1 : 0);
                     }
@@ -535,7 +553,7 @@
             this.syncRevision = -1;
         }
         alignWithPlayer() {
-            this.yaw = this.game.player.heading / 256 * TAU;
+            this.yaw = this.game.player.headingTurns * TAU;
             this.pitch = -0.12;
         }
         syncObjects() {
@@ -546,19 +564,19 @@
             }
             for (const o of world.objects) {
                 if (!o) continue;
-                const yaw = -o.heading / 256 * TAU;
+                const yaw = -o.headingTurns * TAU;
                 let mesh = this.objectMeshes.get(o.id);
                 if (!mesh) {
-                    mesh = this.modelMesh(o.model); mesh.userData = {id: o.id, model: o.model, heading: o.heading};
+                    mesh = this.modelMesh(o.model); mesh.userData = {id: o.id, model: o.model, headingTurns: o.headingTurns};
                     mesh.rotation.y = yaw;
                     this.objectMeshes.set(o.id, mesh); this.actors.add(mesh);
                 }
-                mesh.position.set(o.x + 0.5, o.z, -o.y - 0.5);
-                if (o.heading !== mesh.userData.heading && [S.World.MODEL.SENTRY,S.World.MODEL.SENTINEL].includes(o.model)) {
+                positionAtCellCenter(mesh.position,o);
+                if (o.headingTurns !== mesh.userData.headingTurns && [S.World.MODEL.SENTRY,S.World.MODEL.SENTINEL].includes(o.model)) {
                     const from = mesh.rotation.y;
                     mesh.userData.turn = {from, delta: Math.atan2(Math.sin(yaw-from),Math.cos(yaw-from)), started: this.animationTime};
                 }
-                mesh.userData.heading = o.heading;
+                mesh.userData.headingTurns = o.headingTurns;
                 const turn = mesh.userData.turn;
                 if (turn) {
                     const progress = Math.min(1,(this.animationTime-turn.started)/SENTRY_TURN_MS);
@@ -572,7 +590,7 @@
         look(dx, dy) {
             this.yaw += dx * 0.0025;
             this.pitch = Math.max(-Math.PI * 0.495, Math.min(Math.PI * 0.495, this.pitch - dy * 0.0025));
-            if (this.game && this.game.player) this.game.player.heading = Math.round(this.yaw / TAU * 256) & 255;
+            if (this.game && this.game.player) this.game.player.headingTurns = quantizeHeadingTurns(this.yaw / TAU);
         }
         viewpoint(mode, now) {
             this.mode = mode;
@@ -592,7 +610,7 @@
                 this.syncObjects();
                 if (mode === 'playing') {
                     const p = this.game.player;
-                    this.camera.position.set(p.x + 0.5, p.z, -p.y - 0.5);
+                    positionAtCellCenter(this.camera.position,p);
                     this.camera.rotation.set(this.pitch, -this.yaw, 0, 'YXZ');
                 } else {
                     const angle = mode === 'overview' ? 0.4 : now * 0.00007;
@@ -624,7 +642,7 @@
                 return {x,y,id: head ? head.id : -1,distance: hit.distance,
                     kind: !object ? 'ground' : object.model === S.World.MODEL.BOULDER ? 'boulder' : 'pedestal',
                     supportId: object ? object.id : null, downward: this.ray.ray.direction.y < 0,
-                    point: {x: hit.point.x,y: -hit.point.z,z: hit.point.y}};
+                    point: gamePointFromScene(hit.point)};
             }
             return null;
         }
