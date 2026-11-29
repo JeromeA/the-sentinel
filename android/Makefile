@@ -9,6 +9,7 @@ BUILD_TOOLS ?= 36.0.0
 JAVA ?= java
 JAVAC ?= javac
 OUT := build
+SIGNING_KEY ?= $(OUT)/debug.keystore
 BT := $(SDK)/build-tools/$(BUILD_TOOLS)
 ANDROID_JAR := $(SDK)/platforms/$(PLATFORM)/android.jar
 APP_SOURCES := $(wildcard src/org/ax1/sentinel/*.java)
@@ -45,15 +46,15 @@ $(OUT)/classes.dex: $(APP_SOURCES) $(OUT)/resources.ap_
 	$(BT)/d8 --lib $(ANDROID_JAR) --min-api 26 --output $(OUT)/dex $$(find $(OUT)/classes -name '*.class')
 	cp $(OUT)/dex/classes.dex $@
 
-$(OUT)/debug.keystore:
-	mkdir -p $(OUT)
+$(SIGNING_KEY):
+	mkdir -p $(dir $@)
 	keytool -genkeypair -keystore $@ -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Sentinel,C=GB'
 
-$(OUT)/TheSentinel-debug.apk: $(OUT)/classes.dex $(OUT)/resources.ap_ $(OUT)/debug.keystore
+$(OUT)/TheSentinel-debug.apk: $(OUT)/classes.dex $(OUT)/resources.ap_ $(SIGNING_KEY)
 	cp $(OUT)/resources.ap_ $(OUT)/unsigned.apk
 	cd $(OUT) && zip -q unsigned.apk classes.dex
 	$(BT)/zipalign -f 4 $(OUT)/unsigned.apk $(OUT)/aligned.apk
-	$(BT)/apksigner sign --ks $(OUT)/debug.keystore --ks-pass pass:android --key-pass pass:android --out $@ $(OUT)/aligned.apk
+	$(BT)/apksigner sign --ks $(SIGNING_KEY) --ks-pass pass:android --key-pass pass:android --out $@ $(OUT)/aligned.apk
 	$(BT)/apksigner verify $@
 	$(BT)/zipalign -c 4 $@
 

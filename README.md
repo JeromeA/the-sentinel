@@ -4,7 +4,21 @@
 
 Explore the landscapes, absorb energy, create robots and outwit the Sentinel.
 The browser remaster needs only a desktop browser, mouse and keyboard.
-For motion aiming on a phone, build and install the native Android remaster.
+For motion aiming on a phone, install the native Android remaster.
+
+## Downloads
+
+- [Android APK](releases/sentinel-android.apk): enable installation from your browser/file manager, then open it on a compatible phone.
+- [Assembly DOS executable](releases/sentinel-asm.exe): the original binary reconstructed byte for byte.
+- [C DOS executable](releases/sentinel-c.exe): the unpacked C reconstruction.
+
+For either DOS executable, copy the three `.bin` files from its project's
+`resources/` folder alongside the executable, and run it in DOS or DOSBox.
+The APK is a debug-signed build; updates use the same signing key.
+`releases/manifest.json` records the development source commit and binary hashes.
+To verify downloaded binaries, run `sha256sum -c SHA256SUMS` in `releases/`.
+
+## Sources
 
 Four independent implementations:
 

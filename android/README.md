@@ -5,6 +5,10 @@ and aim. Package: **org.ax1.sentinel**. Requires Android 8.0/API 26+, OpenGL ES 
 a gyroscope and a rotation-vector sensor. Works offline without permissions.
 Uses only Android/Java APIs, with no external libraries, AndroidX, WebView or Gradle.
 
+Install the [prebuilt APK](../releases/sentinel-android.apk) directly, or build below.
+Rebuilding locally creates your own signing key; those builds can update an existing
+installation only if signed with the same key as that installation.
+
 ## Build and install
 
 Requires a JDK (17+ recommended; tested with 25), GNU Make, `zip`, and the Android
@@ -23,6 +27,10 @@ The SDK defaults to `$ANDROID_HOME` or `$HOME/Android/Sdk`; override as needed:
 ```sh
 make SDK=/path/to/sdk PLATFORM=android-37.0 BUILD_TOOLS=36.0.0
 ```
+
+Set `SIGNING_KEY=/absolute/path/to/debug.keystore` to reuse an existing Android
+debug keystore (alias `androiddebugkey`, store/key passwords `android`). Keep the key
+outside Git and retain a backup for future updates.
 
 The build invokes `javac`, `aapt2`, `d8`, `zipalign` and `apksigner` directly.
 A local debug signing key is generated in `build/` and preserved by `make clean`,

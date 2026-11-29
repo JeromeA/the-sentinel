@@ -1,0 +1,17 @@
+{
+  "source_commit": "4db6ba8ece6be58b64251704f9fbc47d3c8b0ab4",
+  "artifacts": {
+    "sentinel-asm.exe": {
+      "sha256": "0889629c699dc2bf070f5061884f611c24dcde992596aa724dd8ff581780d987",
+      "bytes": 42351
+    },
+    "sentinel-c.exe": {
+      "sha256": "e91d1ee6084f65c4b5e90318cd764e85288090ba2ebf2e915010ce9dd58947bb",
+      "bytes": 178731
+    },
+    "sentinel-android.apk": {
+      "sha256": "061c525866e03d85a1542bbc0c34e89b39aae502e153bbb96952aaad4b11558a",
+      "bytes": 1851465
+    }
+  }
+}
