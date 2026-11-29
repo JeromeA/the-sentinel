@@ -18,13 +18,13 @@ workflows:
         script: |
           set -euo pipefail
           make -C ios 2>&1 | tee ios/build/xcodebuild.log
-      - name: Launch on an iPhone simulator
-        script: python3 ios/tools/smoke.py
       - name: Package the simulator app
         script: |
           ditto -c -k --sequesterRsrc --keepParent \
             ios/build/xcode/Build/Products/Debug-iphonesimulator/TheSentinel.app \
             ios/build/TheSentinel-simulator.zip
+      - name: Launch on an iPhone simulator
+        script: python3 ios/tools/smoke.py
     artifacts:
       - ios/build/TheSentinel-simulator.zip
       - ios/build/xcodebuild.log

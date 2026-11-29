@@ -66,7 +66,7 @@
 		"00000000000000000000000C" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "folder";
-			"path" = "build/resources";
+			"path" = "build/GameAssets";
 			"sourceTree" = "<group>";
 		};
 		"00000000000000000000000D" = {

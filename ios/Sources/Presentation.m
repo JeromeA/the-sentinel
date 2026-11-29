@@ -99,7 +99,7 @@ static void Text(NSString *text, CGRect box, int color, CGFloat size, BOOL cente
         for (NSString *name in @[ @"golden_robot", @"robot", @"boulder", @"tree" ]) {
             NSString *path = [NSBundle.mainBundle pathForResource:[@"energy-" stringByAppendingString:name]
                                                            ofType:@"png"
-                                                      inDirectory:@"resources"];
+                                                      inDirectory:@"GameAssets"];
             UIImage *image = path ? [UIImage imageWithContentsOfFile:path] : nil;
             if (image)
                 icons[name] = image;
@@ -215,7 +215,7 @@ static void Text(NSString *text, CGRect box, int color, CGFloat size, BOOL cente
 }
 
 - (AVAudioPlayer *)player:(NSString *)name {
-    NSURL *url = [NSBundle.mainBundle URLForResource:name withExtension:@"wav" subdirectory:@"resources"];
+    NSURL *url = [NSBundle.mainBundle URLForResource:name withExtension:@"wav" subdirectory:@"GameAssets"];
     if (!url)
         return nil;
     AVAudioPlayer *p = [[AVAudioPlayer alloc] initWithContentsOfURL:url error:nil];

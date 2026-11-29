@@ -16,7 +16,7 @@ ASSETS = ROOT / 'assets' if STANDALONE else ROOT.parent / 'assets'
 RULES = ROOT / 'rules' if STANDALONE else ROOT.parent / 'web/src'
 AUDIO = ROOT / 'audio' if STANDALONE else ROOT.parent / 'android/audio'
 ICON = ROOT / 'app_icon.xml' if STANDALONE else ROOT.parent / 'android/res/drawable/app_icon.xml'
-OUT = ROOT / 'build/resources'
+OUT = ROOT / 'build/GameAssets'
 NAMES = ('robot', 'sentry', 'tree', 'boulder', 'meanie', 'sentinel', 'sentinel_pedestal')
 
 def png(path, width, height, rgba):
@@ -159,7 +159,7 @@ def project():
         ref = add('PBXFileReference', lastKnownFileType=type_, path='Sources/' + file.name, sourceTree='<group>')
         references.append(ref)
         if file.suffix != '.h': sources.append(add('PBXBuildFile', fileRef=ref))
-    resource = add('PBXFileReference', lastKnownFileType='folder', path='build/resources', sourceTree='<group>')
+    resource = add('PBXFileReference', lastKnownFileType='folder', path='build/GameAssets', sourceTree='<group>')
     references.append(resource)
     icon = add('PBXFileReference', lastKnownFileType='folder.assetcatalog', path='build/AppIcons.xcassets', sourceTree='<group>')
     references.append(icon)

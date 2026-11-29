@@ -58,7 +58,7 @@
 }
 
 - (NSString *)resource:(NSString *)name extension:(NSString *)extension {
-    return [NSBundle.mainBundle pathForResource:name ofType:extension inDirectory:@"resources"];
+    return [NSBundle.mainBundle pathForResource:name ofType:extension inDirectory:@"GameAssets"];
 }
 
 - (id)json:(NSString *)name {
