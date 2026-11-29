@@ -373,9 +373,28 @@
 - (void)action:(UIButton *)button {
     if (![_screen isEqual:@"playing"] || _paused || !_foreground)
         return;
+    BOOL transfer = [button.accessibilityIdentifier isEqual:@"transfer"];
+    NSDictionary *previous = transfer ? [[_api invokeMethod:@"state"
+                                              withArguments:@[ NSNull.null ]] toDictionary][@"player"] : nil;
     SMVector forward = SMRotate(_camera, (SMVector){0, 0, -1});
-    [_api invokeMethod:@"action"
-         withArguments:@[ button.accessibilityIdentifier, @[ @(forward.x), @(forward.y), @(forward.z) ] ]];
+    [_api invokeMethod:@"heading" withArguments:@[ @(SMHeading(_camera, 0)) ]];
+    BOOL accepted = [[_api
+         invokeMethod:@"action"
+        withArguments:@[ button.accessibilityIdentifier, @[ @(forward.x), @(forward.y), @(forward.z) ] ]]
+        toBool];
+    if (transfer && accepted) {
+        NSDictionary *destination = [[_api invokeMethod:@"state"
+                                          withArguments:@[ NSNull.null ]] toDictionary][@"player"];
+        SMVector from = {[destination[@"x"] doubleValue] + .5,
+                         [destination[@"elevation"] doubleValue],
+                         -[destination[@"y"] doubleValue] - .5};
+        SMVector target = {[previous[@"x"] doubleValue] + .5,
+                           [previous[@"elevation"] doubleValue],
+                           -[previous[@"y"] doubleValue] - .5};
+        _camera = SMLookingAt(from, target, [destination[@"headingTurns"] doubleValue]);
+        [self sampleMotion];
+        SMAlign(&_calibration, _sensor, _camera);
+    }
     [_api invokeMethod:@"heading" withArguments:@[ @(SMHeading(_camera, 0)) ]];
     [self processEvents];
 }

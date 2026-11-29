@@ -57,5 +57,8 @@ steady. Turn, tilt and roll the phone to aim; physical translation is not tracke
 Aim at an object's supporting square to absorb it or transfer. A boulder's
 visible face also selects its top object; absorption removes one object at a time.
 Absorb the Sentinel, create a robot on its pedestal, transfer to it, then hyperspace
-to win. Unlocked landscapes and results are saved on the phone. Audio and gameplay
-pause when the app loses focus; resume explicitly to continue.
+to win. Unlocked landscapes and results are saved on the phone.
+
+After a transfer, aim returns to the robot you left, including its elevation.
+Moving the phone continues from that view; hyperspace keeps the current view direction.
+Audio and gameplay pause when the app loses focus; resume explicitly to continue.

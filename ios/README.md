@@ -48,4 +48,6 @@ Select supporting squares or their top boulder's faces, rather than object bodie
 Each absorption removes one top object. Absorb the Sentinel, create a robot on its
 pedestal, transfer, then hyperspace to win. Progress and a suspended session are
 saved locally. Gameplay and sound pause on loss of focus; resume explicitly.
+Transfers aim back at the previous robot, including its elevation. Motion aiming
+continues from that view. Hyperspace keeps the current view direction.
 Simulator builds offer drag-to-look; physical devices use Core Motion.

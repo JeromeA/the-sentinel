@@ -37,6 +37,16 @@ public final class Quaternion implements Serializable {
             .multiply(axis(1, 0, 0, pitch))
             .multiply(axis(0, 0, 1, roll));
     }
+    /** Camera orientation toward a world point; scene Z is the negative map Y axis. */
+    public static Quaternion lookingAt(double x, double elevation, double z, double targetX,
+        double targetElevation, double targetZ, double previousHeading) {
+        double dx = targetX - x, dy = targetElevation - elevation, dz = targetZ - z;
+        double horizontal = Math.hypot(dx, dz);
+        if (horizontal < 1e-9 && Math.abs(dy) < 1e-9)
+            return view(previousHeading, -.12, 0);
+        double heading = horizontal < 1e-9 ? previousHeading : Math.atan2(dx, -dz) / Game.TAU;
+        return view(heading, Math.atan2(dy, horizontal), 0);
+    }
     public double heading(double previous) {
         double[] f = rotate(0, 0, -1);
         return Math.hypot(f[0], f[2]) < 1e-6 ? previous : Model.quantize(Math.atan2(f[0], -f[2]) / Game.TAU);

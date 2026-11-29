@@ -127,11 +127,21 @@ public final class GameView extends GLSurfaceView implements GLSurfaceView.Rende
         queueEvent(() -> {
             if (!session.screen.equals("playing") || session.paused || !foreground)
                 return;
+            World.Entity previous = session.game.player();
+            Quaternion nextAim = aim;
             session.game.player().headingTurns = aim.heading(session.game.player().headingTurns);
             session.game.action(action, scene.pick(session.game, aim));
-            processEvents();
+            if (action.equals("transfer") && session.game.playerId != previous.id) {
+                World.Entity destination = session.game.player();
+                nextAim = Quaternion.lookingAt(destination.x + .5, destination.elevation, -destination.y - .5,
+                    previous.x + .5, previous.elevation, -previous.y - .5, destination.headingTurns);
+                poses.alignTo(nextAim);
+                session.camera = nextAim;
+                displayedPose = nextAim;
+            }
             if (session.game != null && session.game.player() != null)
-                session.game.player().headingTurns = aim.heading(session.game.player().headingTurns);
+                session.game.player().headingTurns = nextAim.heading(session.game.player().headingTurns);
+            processEvents();
         });
     }
     public void pauseGame() {

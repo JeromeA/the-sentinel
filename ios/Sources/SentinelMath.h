@@ -47,6 +47,15 @@ static inline SMQuaternion SMView(double heading, double pitch, double roll) {
                       SMAxis(0, 0, 1, roll));
 }
 
+static inline SMQuaternion SMLookingAt(SMVector position, SMVector target, double previousHeading) {
+    double dx = target.x - position.x, dy = target.y - position.y, dz = target.z - position.z;
+    double horizontal = hypot(dx, dz);
+    if (horizontal < 1e-9 && fabs(dy) < 1e-9)
+        return SMView(previousHeading, -.12, 0);
+    double heading = horizontal < 1e-9 ? previousHeading : atan2(dx, -dz) / SMTau;
+    return SMView(heading, atan2(dy, horizontal), 0);
+}
+
 static inline double SMBearing(SMQuaternion q) {
     SMVector f = SMRotate(q, (SMVector){0, 0, -1});
     if (hypot(f.x, f.z) > 1e-6)
