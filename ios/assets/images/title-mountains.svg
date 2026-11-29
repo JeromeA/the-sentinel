@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 320 200">
+  <title>The Sentinel title mountains</title>
+  <desc>Vector interpretation of the low mountain silhouettes and pale summit facets in Tfinal.bin. The right-hand range continues behind the Sentinel's pedestal.</desc>
+  <defs>
+    <linearGradient id="rock" x1="0" y1="155" x2="0" y2="200" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#182432"/>
+      <stop offset="1" stop-color="#03060c"/>
+    </linearGradient>
+    <linearGradient id="snow" x1="0" y1="156" x2="0" y2="180" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#d1d8dc"/>
+      <stop offset="1" stop-color="#667887"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#rock)" d="M0 165 9 165 16 159 23 161 29 168 39 164 46 162 53 165 62 161 70 156 77 160 83 168 91 165 99 175 107 168 116 166 122 160 130 162 136 158 143 156 152 161 158 167 166 168 176 177 184 174 190 169 197 170 205 176 212 178 219 184 230 180 243 174 259 179 275 173 292 177 307 172 320 176V200H0Z"/>
+  <g fill="#080f19">
+    <path d="m16 159-8 20 15-18 6 7Z"/>
+    <path d="m46 162-12 27 19-24Z"/>
+    <path d="m70 156-17 39 30-27-6-8Z"/>
+    <path d="m122 160-17 40 25-38Z"/>
+    <path d="m143 156-13 44 28-33-6-6Z"/>
+    <path d="m190 169-12 31 27-24-8-6Z"/>
+    <path d="m243 174-13 26 29-21Z"/>
+    <path d="m275 173-17 27 34-23Z"/>
+  </g>
+  <g fill="url(#snow)">
+    <path d="m9 165 7-6 7 2 6 7-8-4-1 3-4-5-2 4Z"/>
+    <path d="m39 164 7-2 7 3-6-1-3 3-1-3Z"/>
+    <path d="m62 161 8-5 7 4 6 8 8-3 8 10-10-6-7 2-7-9-3-1-1 5-3-7Z"/>
+    <path d="m116 166 6-6 8 2-6 1-3 5-2-3Z"/>
+    <path d="m136 158 7-2 9 5 6 6 8 1 10 9-13-6-6 1-10-10-3 2-3-6Z"/>
+    <path d="m184 174 6-5 7 1 8 6 7 2-12-2-5-3-3 1-3-3Z"/>
+  </g>
+  <path fill="#03070e" d="m0 187 27-6 25 8 23-6 24 11 31-9 32 8 27-7 29 9 27-9 32 5 43-5v14H0Z"/>
+</svg>

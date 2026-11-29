@@ -20,12 +20,13 @@ To verify downloaded binaries, run `sha256sum -c SHA256SUMS` in `releases/`.
 
 ## Sources
 
-Four independent implementations:
+Five independent implementations:
 
 - `asm/`: annotated NASM reconstruction, including EXEPACK compression to rebuild the original DOS executable.
 - `c/`: C reconstruction compiled into an unpacked DOS executable with the Linux-hosted IA-16 toolchain.
 - `web/`: the standalone Three.js remaster. Open `web/index.html` in a desktop browser; no build or server is needed.
 - `android/`: the native Java/OpenGL ES remaster. Move the phone to look and aim; build with a JDK, GNU Make and the Android SDK. No external libraries or Gradle required.
+- `ios/`: the native Metal/Core Motion remaster, with the same phone aiming. Build with Xcode on a Mac, or use the unsigned simulator workflow in `codemagic.yaml`. Device signing is required for installation on an iPhone.
 
 Each folder has its own build/run instructions and all required source assets.
 DOS runtime resources are included with both DOS versions. Build outputs,
