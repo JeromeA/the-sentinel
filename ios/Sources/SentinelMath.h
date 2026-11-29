@@ -73,6 +73,32 @@ static inline SMQuaternion SMSensorBasis(void) {
     return SMAxis(1, 0, 0, -SMTau / 4);
 }
 
+static inline SMQuaternion SMCoreMotionToScreen(const double referenceToDevice[9], bool landscapeRight) {
+    // Core Motion's documented matrix maps reference vectors into device axes.
+    // Its rows are the columns of the inverse (device-to-reference) rotation.
+    const double *m = referenceToDevice;
+    SMQuaternion q;
+    double trace = m[0] + m[4] + m[8];
+    if (trace > 0) {
+        double s = sqrt(trace + 1) * 2;
+        q = (SMQuaternion){(m[5] - m[7]) / s, (m[6] - m[2]) / s, (m[1] - m[3]) / s, s / 4};
+    } else if (m[0] > m[4] && m[0] > m[8]) {
+        double s = sqrt(1 + m[0] - m[4] - m[8]) * 2;
+        q = (SMQuaternion){s / 4, (m[3] + m[1]) / s, (m[6] + m[2]) / s, (m[5] - m[7]) / s};
+    } else if (m[4] > m[8]) {
+        double s = sqrt(1 + m[4] - m[0] - m[8]) * 2;
+        q = (SMQuaternion){(m[3] + m[1]) / s, s / 4, (m[7] + m[5]) / s, (m[6] - m[2]) / s};
+    } else {
+        double s = sqrt(1 + m[8] - m[0] - m[4]) * 2;
+        q = (SMQuaternion){(m[6] + m[2]) / s, (m[7] + m[5]) / s, s / 4, (m[1] - m[3]) / s};
+    }
+    SMQuaternion deviceToReference = SMNormalize(q);
+    // UIKit landscapeRight puts Home on the right: screen-right is device -Y.
+    // Reversing these signs turns screen-up downward and calibration never settles.
+    double screenRotation = landscapeRight ? -SMTau / 4 : SMTau / 4;
+    return SMMultiply(deviceToReference, SMAxis(0, 0, 1, screenRotation));
+}
+
 static inline void SMAlign(SMCalibration *c, SMQuaternion sensor, SMQuaternion camera) {
     SMQuaternion basis = SMSensorBasis();
     double yaw = SMBearing(SMMultiply(basis, sensor)) - SMBearing(camera);

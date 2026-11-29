@@ -294,13 +294,11 @@
     CMDeviceMotion *sample = _motion.deviceMotion;
     if (!sample)
         return;
-    CMQuaternion a = sample.attitude.quaternion;
-    // Core Motion maps reference coordinates into device coordinates. Undo it,
-    // then express the camera axes in the current landscape screen orientation.
-    SMQuaternion device = SMInverse(SMNormalize((SMQuaternion){a.x, a.y, a.z, a.w}));
+    CMRotationMatrix r = sample.attitude.rotationMatrix;
+    const double matrix[9] = {r.m11, r.m12, r.m13, r.m21, r.m22, r.m23, r.m31, r.m32, r.m33};
+    // Convert reference-to-device coordinates, then align the landscape screen axes.
     UIInterfaceOrientation orientation = self.view.window.windowScene.interfaceOrientation;
-    double roll = orientation == UIInterfaceOrientationLandscapeRight ? SMTau / 4 : -SMTau / 4;
-    _sensor = SMMultiply(device, SMAxis(0, 0, 1, roll));
+    _sensor = SMCoreMotionToScreen(matrix, orientation == UIInterfaceOrientationLandscapeRight);
     _motionReady = YES;
 }
 
