@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stage canonical assets and write a dependency-free Xcode project (Python stdlib only)."""
 from pathlib import Path
+import argparse
 import json
 import re
 import shutil
@@ -209,10 +210,34 @@ def project():
     (path/'project.pbxproj').write_text('// !$*UTF8*$!\n'+encode(dict(archiveVersion=1,classes={},objectVersion=56,
         objects=objects,rootObject=root))+'\n')
     schemes=path/'xcshareddata/xcschemes'; schemes.mkdir(parents=True,exist_ok=True)
-    (schemes/'TheSentinel.xcscheme').write_text(f'''<?xml version="1.0" encoding="UTF-8"?>
-<Scheme LastUpgradeVersion="1600" version="1.3"><BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="TheSentinel.app" BlueprintName="TheSentinel" ReferencedContainer="container:TheSentinel.xcodeproj"/></BuildActionEntry></BuildActionEntries></BuildAction><LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" debugServiceExtension="internal" allowLocationSimulation="YES"><BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="TheSentinel.app" BlueprintName="TheSentinel" ReferencedContainer="container:TheSentinel.xcodeproj"/></BuildableProductRunnable></LaunchAction><ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES"/></Scheme>''')
+    scheme = ET.Element('Scheme', LastUpgradeVersion='1600', version='1.3')
+    def reference(parent):
+        return ET.SubElement(parent, 'BuildableReference', BuildableIdentifier='primary',
+            BlueprintIdentifier=target, BuildableName='TheSentinel.app', BlueprintName='TheSentinel',
+            ReferencedContainer='container:TheSentinel.xcodeproj')
+    build = ET.SubElement(scheme, 'BuildAction', parallelizeBuildables='YES', buildImplicitDependencies='YES')
+    actions = ET.SubElement(build, 'PreActions')
+    action = ET.SubElement(actions, 'ExecutionAction',
+        ActionType='Xcode.IDEStandardExecutionActionsCore.ExecutionActionType.ShellScriptAction')
+    content = ET.SubElement(action, 'ActionContent', title='Prepare game assets',
+        scriptText='set -eu\npython3 "$PROJECT_DIR/tools/prepare.py" --assets-only\n')
+    reference(ET.SubElement(content, 'EnvironmentBuildable'))
+    entry = ET.SubElement(ET.SubElement(build, 'BuildActionEntries'), 'BuildActionEntry',
+        buildForTesting='YES', buildForRunning='YES', buildForProfiling='YES',
+        buildForArchiving='YES', buildForAnalyzing='YES')
+    reference(entry)
+    launch = ET.SubElement(scheme, 'LaunchAction', buildConfiguration='Debug',
+        selectedDebuggerIdentifier='Xcode.DebuggerFoundation.Debugger.LLDB',
+        selectedLauncherIdentifier='Xcode.IDEFoundation.Launcher.LLDB', launchStyle='0',
+        useCustomWorkingDirectory='NO', ignoresPersistentStateOnLaunch='NO', debugDocumentVersioning='YES',
+        debugServiceExtension='internal', allowLocationSimulation='YES')
+    reference(ET.SubElement(launch, 'BuildableProductRunnable', runnableDebuggingMode='0'))
+    ET.SubElement(scheme, 'ArchiveAction', buildConfiguration='Release', revealArchiveInOrganizer='YES')
+    ET.indent(scheme, space='  ')
+    ET.ElementTree(scheme).write(schemes/'TheSentinel.xcscheme', encoding='utf-8', xml_declaration=True)
 
-if __name__ == '__main__':
+
+def prepare_assets():
     OUT.mkdir(parents=True,exist_ok=True)
     for name in ('world.js','game.js'): shutil.copy2(RULES/name,OUT/name)
     shutil.copy2(ROOT/'Sources/Bridge.js',OUT/'Bridge.js')
@@ -221,5 +246,15 @@ if __name__ == '__main__':
     (OUT/'mountains.json').write_text(json.dumps(mountains(),separators=(',',':')))
     energy_icons()
     app_icon()
-    project()
-    print('Prepared native iOS project and canonical assets.')
+    print('Prepared iOS game assets.')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--assets-only', action='store_true',
+        help='Prepare resources without rewriting the project or signing settings (used by Xcode).')
+    args = parser.parse_args()
+    prepare_assets()
+    if not args.assets_only:
+        project()
+        print('Updated Xcode project and shared scheme.')

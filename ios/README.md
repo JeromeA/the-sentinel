@@ -6,21 +6,20 @@ libraries, package manager or WebView. All required source assets are included h
 
 ## Build
 
-On a Mac with Xcode, Python 3 and Make, from this folder:
-
-```sh
-xcodebuild -downloadComponent MetalToolchain
-make prepare
-open TheSentinel.xcodeproj
-```
-
+On a Mac with Xcode and Python 3, open **TheSentinel.xcodeproj** directly.
 Select the **TheSentinel** scheme and your iPhone, choose your development team
 under **Signing & Capabilities**, then Run. Use a bundle identifier your team can
-register. To build an unsigned simulator app, run `make`; for a signed device build
+register. Xcode prepares the game assets automatically; no Make or terminal command
+is needed. Accept the Metal Toolchain download if Xcode offers it. Local signing
+settings are preserved during asset preparation.
+
+If you prefer the terminal, run `make` without arguments from this folder to build
+an unsigned simulator app; for a signed device build
 with provisioning already set up, run `make device TEAM=ABCDE12345`.
 Outputs are under `build/xcode/Build/Products/`. Generated assets and outputs are
 ignored. `tools/prepare.py` also generates the Xcode project and shared scheme;
-change that generator to add native files or alter project settings.
+developers can change that generator and run `make prepare` to add native files or
+alter project settings. This regeneration is not needed for ordinary builds.
 
 The repository's root `codemagic.yaml` provides the **iOS simulator (unsigned)**
 workflow on a cloud Mac. It prepares the assets, compiles the native app and Metal

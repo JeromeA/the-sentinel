@@ -12,12 +12,14 @@ workflows:
           set -euo pipefail
           mkdir -p ios/build
           xcodebuild -downloadComponent MetalToolchain 2>&1 | tee ios/build/metal-toolchain.log
-      - name: Prepare native iOS resources
-        script: make -C ios prepare
       - name: Compile the app and Metal shaders
         script: |
           set -euo pipefail
-          make -C ios 2>&1 | tee ios/build/xcodebuild.log
+          xcodebuild -project ios/TheSentinel.xcodeproj -scheme TheSentinel \
+            -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath ios/build/xcode CODE_SIGNING_ALLOWED=NO build \
+            2>&1 | tee ios/build/xcodebuild.log
       - name: Package the simulator app
         script: |
           ditto -c -k --sequesterRsrc --keepParent \
