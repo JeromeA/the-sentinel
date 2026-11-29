@@ -28,7 +28,8 @@ shaders, launches it on an iPhone simulator, and saves a simulator app ZIP, buil
 log and launch screenshot. Start it explicitly in Codemagic; ordinary pushes do
 not trigger cloud builds. No Apple signing credentials are needed for this
 workflow. Its simulator app cannot be installed on an iPhone; device distribution
-requires a signed build. Actual motion aiming and gameplay still need device validation.
+requires a signed build. Native compilation and launch on an iPhone 18 Pro simulator
+have passed in Codemagic. Actual motion aiming and gameplay still need device validation.
 
 ## Play
 
