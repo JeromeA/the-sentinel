@@ -9,6 +9,7 @@ libraries, package manager or WebView. All required source assets are included h
 On a Mac with Xcode, Python 3 and Make, from this folder:
 
 ```sh
+xcodebuild -downloadComponent MetalToolchain
 make prepare
 open TheSentinel.xcodeproj
 ```

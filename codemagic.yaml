@@ -7,6 +7,11 @@ workflows:
       xcode: latest
     # Start explicitly from the API or dashboard; ordinary pushes spend no build minutes.
     scripts:
+      - name: Install Apple's Metal compiler component
+        script: |
+          set -euo pipefail
+          mkdir -p ios/build
+          xcodebuild -downloadComponent MetalToolchain 2>&1 | tee ios/build/metal-toolchain.log
       - name: Prepare native iOS resources
         script: make -C ios prepare
       - name: Compile the app and Metal shaders
@@ -23,4 +28,5 @@ workflows:
     artifacts:
       - ios/build/TheSentinel-simulator.zip
       - ios/build/xcodebuild.log
+      - ios/build/metal-toolchain.log
       - ios/build/smoke/**

@@ -24,7 +24,8 @@ static void Text(NSString *text, CGRect box, int color, CGFloat size, BOOL cente
     CGContextRef c = UIGraphicsGetCurrentContext();
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
     BOOL preview = [self.screen isEqual:@"preview"] || [self.screen isEqual:@"overview"];
-    NSArray *colors = @[ (id)RGB(0x000008).CGColor, (id)RGB(preview ? 0x000008 : 0x00007d).CGColor ];
+    NSArray *colors =
+        @[ (__bridge id)RGB(0x000008).CGColor, (__bridge id)RGB(preview ? 0x000008 : 0x00007d).CGColor ];
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
     CGContextDrawLinearGradient(c, gradient, CGPointZero, CGPointMake(0, h), 0);
@@ -68,7 +69,8 @@ static void Text(NSString *text, CGRect box, int color, CGFloat size, BOOL cente
                 [path addClip];
                 BOOL snow = [fill containsString:@"snow"];
                 NSArray *stops = @[
-                    (id)RGB(snow ? 0xd1d8dc : 0x182432).CGColor, (id)RGB(snow ? 0x667887 : 0x03060c).CGColor
+                    (__bridge id)RGB(snow ? 0xd1d8dc : 0x182432).CGColor,
+                    (__bridge id)RGB(snow ? 0x667887 : 0x03060c).CGColor
                 ];
                 CGColorSpaceRef s = CGColorSpaceCreateDeviceRGB();
                 CGGradientRef g = CGGradientCreateWithColors(s, (__bridge CFArrayRef)stops, NULL);
