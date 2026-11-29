@@ -8,7 +8,7 @@ prepare:
 
 # Simulator build is unsigned; physical-device signing uses your Apple development team.
 all:
-	@command -v xcodebuild >/dev/null || { echo 'Building iOS requires Xcode on macOS; assets/project are prepared.'; exit 1; }
+	@command -v xcodebuild >/dev/null || { echo 'Building iOS requires Xcode on macOS.'; exit 1; }
 	xcodebuild -project TheSentinel.xcodeproj -scheme TheSentinel -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/xcode CODE_SIGNING_ALLOWED=NO build
 
 device:

@@ -32,6 +32,22 @@ def validate_bundle(app):
     return info
 
 
+def collect_logs(udid, destination):
+    """Diagnostics must not turn a successful launch into a failure, or mask its real error."""
+    command = ['xcrun', 'simctl', 'spawn', udid, 'log', 'show', '--last', '2m',
+               '--style', 'compact', '--predicate', 'process == "TheSentinel"']
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        destination.write_text(result.stdout + result.stderr)
+    except (subprocess.TimeoutExpired, OSError) as error:
+        partial = getattr(error, 'stdout', None) or ''
+        if isinstance(partial, bytes):
+            partial = partial.decode(errors='replace')
+        message = 'Optional simulator log capture unavailable: ' + str(error)
+        destination.write_text(partial + '\n' + message + '\n')
+        print(message, flush=True)
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     info = validate_bundle(APP)
@@ -61,10 +77,7 @@ def main():
         }, indent=2) + '\n')
         print('Native simulator app stayed running; title screenshot saved.')
     finally:
-        result = subprocess.run(['xcrun', 'simctl', 'spawn', udid, 'log', 'show', '--last', '2m',
-                                 '--style', 'compact', '--predicate', 'process == "TheSentinel"'],
-                                capture_output=True, text=True, timeout=30)
-        (OUT / 'simulator.log').write_text(result.stdout + result.stderr)
+        collect_logs(udid, OUT / 'simulator.log')
 
 
 if __name__ == '__main__':
